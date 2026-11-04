@@ -1,5 +1,11 @@
 # look
 
+This branch contains the renderer changes used by StepThumbs: GPU ambient
+occlusion, crease/silhouette edges, transparent PNG output, CAD material shading,
+bounded GPU waits and cooperative import controls. It retains Look's upstream
+MIT OR Apache-2.0 licensing. The original project is
+[stefangolas/look](https://github.com/stefangolas/look); the upstream README follows.
+
 `look` is a native Rust **3D renderer** and **constructive CAD kernel** (`truck123d` / `truck-shapeops`) in one workspace:
 
 - **Native renderer (`look`)** — renders **GLB/glTF, STL, and STEP** models directly to PNGs, multi-view GPU atlases, or a self-contained offline HTML viewer via `wgpu` (DX12 / Vulkan / Metal). No browser, Electron shell, VTK layer, or external STEP converter.
