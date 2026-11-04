@@ -27,3 +27,4 @@ no_odd_parity_census.csv
 
 # Private original models, cache images, and machine-specific metadata
 /failures/private/
+/failures/out/
