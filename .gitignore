@@ -24,3 +24,6 @@ no_odd_parity_census.csv
 /RESULT.json
 /CONTEXT.md
 /PACKET.md
+
+# Private original models, cache images, and machine-specific metadata
+/failures/private/
