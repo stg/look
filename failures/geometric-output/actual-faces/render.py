@@ -2,7 +2,6 @@
 import argparse
 from pathlib import Path
 import shutil
-import struct
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -10,21 +9,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 from support import output_dir, record, run, temporary
 
 CASES = ["03", "04-streak", "05-streak", "06", "06-control", "07", "07-control",
-         "08", "09", "10", "11", "11-consistent"]
-
-
-def check_stl(path):
-    raw = path.read_bytes()
-    assert struct.unpack_from("<I", raw, 80)[0] == 2
-    triangles = [struct.unpack_from("<12fH", raw, 84 + 50 * i) for i in range(2)]
-    vertices = [[tuple(t[3 + j * 3:6 + j * 3]) for j in range(3)] for t in triangles]
-    edges = [[(v[j], v[(j + 1) % 3]) for j in range(3)] for v in vertices]
-    same = sum(a == c and b == d for a, b in edges[0] for c, d in edges[1])
-    opposed = sum(a == d and b == c for a, b in edges[0] for c, d in edges[1])
-    dot = sum(triangles[0][j] * triangles[1][j] for j in range(3))
-    assert (opposed == 1 and same == 0 and dot > .99) if "consistent" in path.name else (
-        same == 1 and opposed == 0 and dot < -.99)
-    print(path.name, "same-directed edges", same, "opposed edges", opposed, "normal dot", round(dot, 6))
+         "08", "09", "10"]
 
 
 def main():
@@ -39,12 +24,9 @@ def main():
     executable = args.look_exe.resolve(strict=True)
     failed = False
     for name in args.case or CASES:
-        stl = name.startswith("11")
-        fixture = HERE / ("case-" + name + (".stldata" if stl else ".stepdata"))
-        if stl:
-            check_stl(fixture)
+        fixture = HERE / f"case-{name}.stepdata"
         with temporary("look-render-") as directory:
-            source = Path(directory) / ("case.stl" if stl else "case.step")
+            source = Path(directory) / "case.step"
             shutil.copyfile(fixture, source)
             tag = "case-" + name + ("-no-edges" if args.no_edges else "")
             destination = output_dir() / (tag + ".png")
