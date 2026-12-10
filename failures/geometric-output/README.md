@@ -10,7 +10,7 @@ bounded edge and the associated face survives.
 | 01 | [edge #815](actual-edges/case-01.stepdata), [face #811](actual-faces/case-01.stepdata) | NaN endpoint residuals; face dropped. | Degree-13 rational spline. `front()`/`back()` evaluate the outer knots, outside the valid interior support. The true support endpoints coincide with the declared closed-edge vertex. |
 | 02 | [edge #333](actual-edges/case-02.stepdata), [face #320](actual-faces/case-02.stepdata) | NaN endpoint residuals; face dropped. | Same full-knot versus interior-support error as 01. |
 | 05 | [edge #586](actual-edges/case-05.stepdata), [face #560](actual-faces/case-05.stepdata) | Endpoint residual 0.01536 mm at parameter 1.0. The original drops faces #560 and #864. | The source vertex lies at parameter 0.9803400964, within 3.7e-11 mm of the spline (uncertainty 1e-7 mm). Trimming to that vertex restores both faces. |
-| 06 | [edge #7163](actual-edges/case-06.stepdata), [bottom face #7209](actual-faces/case-06-clarified.stepdata) | `EdgeCurveConversionFailed`; 0/1 faces survive. | Circle endpoint residual reaches 0.00005012 inch, below the original 0.001-inch closure uncertainty. The one-face fixture retains the original inch unit and uncertainty context. |
+| 06 | [edge #7163](actual-edges/case-06.stepdata), [bottom face #7209](actual-faces/case-06-clarified.stepdata) | `EdgeCurveConversionFailed`; 0/1 faces survived. | Circle endpoint residual reaches 0.00005012 inch. Applying the owning representation's 0.001-inch uncertainty restores the face. The fixture retains the original inch unit and uncertainty context. |
 
 `check-closed.py`, `check-splines.py` and `check-analytic.py` independently
 evaluate these curves. The latter two use bounded numerical minimization.
@@ -22,8 +22,10 @@ evaluate these curves. The latter two use bounded numerical minimization.
 strictly monotone coordinate, a bounded search locates interior vertices and
 the importer checks their 3D residuals before trimming. The fix also restores
 six original faces in case 04 and 49 in each of two coax connector models.
-The remaining case 06 refusals involve source closure uncertainty, which the
-endpoint predicate still does not receive.
+When endpoint reconciliation still fails, the importer now admits residuals
+within the owning representation's declared uncertainty if that context
+assigns the measure's unit. All four missing faces in the original case 06
+return, along with five faces on each coax connector.
 
 ## Cone bounds
 
