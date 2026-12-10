@@ -17,7 +17,7 @@ The fixed cases have Rust regressions in `tests/assembly.rs`, `tests/step.rs`,
 | Bounded cone produces an oversized mesh | 03 | [Source and compiled bounds](geometric-output/README.md#cone-bounds) |
 | Large triangle fans violate chord tolerance | 04, 05, 08, 09, 10 | [Measured surface deviation](geometric-output/README.md#triangle-fans) |
 | Independent parity failure | 02-parity | [Lost face diagnostic](geometric-output/README.md#other-findings) |
-| Source edge/winding issues; no importer bug established for these symptoms | 04 edge, 07, 11 | [Source checks and controls](geometric-output/README.md#other-findings) |
+| Source edge discrepancies | 04 edge, 07 | [Source checks and controls](geometric-output/README.md#other-findings) |
 | Hyperbola conversion fails to terminate | A, B | [Minimal edges and solver findings](hyperbola-nearest-parameter/README.md) |
 | Surface representation drops assembly placements | Surface assembly | [Two occurrences and a one-entity control](assembly-placement/README.md) |
 

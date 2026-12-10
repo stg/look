@@ -79,8 +79,3 @@ fall to 0.008306, 0.021079, 0.031775, 0.009282, and 0.006288, respectively.
   #14018; its [endpoint-projected control](actual-faces/case-06-control.stepdata)
   restores that face. This control is distinct from bottom face #7209; the
   latter is also lost in the [two-face plane fixture](actual-faces/case-06-plane.stepdata).
-- **11:** [two original STL facets](actual-faces/case-11.stldata) traverse their
-  common edge in the same direction and have nearly opposite normals; one is
-  back-face culled. [Reversing one facet and its normal](actual-faces/case-11-consistent.stldata)
-  restores visibility. The original has 207/674 shared edges with matching
-  directions. Input winding is inconsistent; no Look defect established.
