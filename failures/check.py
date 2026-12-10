@@ -81,6 +81,7 @@ def main():
         ("cone bounds", "geometric-output/actual-faces/bounds-check.py", ["--exe", tools["bounds"]]),
         ("triangle deviation", "geometric-output/actual-faces/triangles-check.py",
          ["--exe", tools["triangles"], "--tolerance-exe", tools["tolerance"]]),
+        ("assembly-scale trims", "toadcore-trims/check.py", ["--look-exe", tools["look"]]),
         ("hyperbola hangs", "hyperbola-nearest-parameter/run.py", ["--exe", tools["edge"], "--expect-timeout"]),
     ]
     if args.numerical:
