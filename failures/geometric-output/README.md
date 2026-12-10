@@ -69,8 +69,15 @@ fall to 0.008306, 0.021079, 0.031775, 0.009282, and 0.006288, respectively.
 
 ## Other findings
 
+- **01 and 02 spline seams:** Reversing the face swapped the surface's U and V
+  axes but left its closure flag on the original axis. The seam check also
+  sampled the derivative outside the active interval at the upper knot.
+  Carrying the flag through the swap and sampling the interior derivative
+  restores original faces #846 and #515. The regression uses a single
+  [reversed spline face](../../tests/fixtures/step-mesh/reversed-nurbs-seam.stepdata).
 - **02-parity:** [two-face fixture](actual-faces/case-02-parity.stepdata)
-  independently drops face #119 with `ContradictoryDualParity`. Cause unresolved.
+  independently dropped face #119 with `ContradictoryDualParity`. The grid
+  constraint correction restored that face.
 - **04 edge:** [edge #21](actual-edges/case-04.stepdata) has a numerical minimum
   endpoint distance of 0.00012566 mm, above its 0.000005 mm source uncertainty.
   [Face #17](actual-faces/case-04.stepdata) is rejected. This source mismatch
