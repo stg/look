@@ -26,6 +26,9 @@ When endpoint reconciliation still fails, the importer now admits residuals
 within the owning representation's declared uncertainty if that context
 assigns the measure's unit. All four missing faces in the original case 06
 return, along with five faces on each coax connector.
+Applying that same uncertainty to the residual at a recovered spline trim
+restores another six faces on each coax connector. Three faces still fail
+edge conversion on each model.
 
 ## Cone bounds
 
