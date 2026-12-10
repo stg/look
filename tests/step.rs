@@ -292,6 +292,30 @@ fn unstyled_step_keeps_identity_vertex_colours() {
     );
 }
 
+#[test]
+fn fallback_colour_marks_only_unstyled_step_faces() {
+    use look::{
+        config::MaterialMode, import_control::ImportControl,
+        scene::compile_scene_for_render_with_default_colour,
+    };
+
+    let fallback = [1.0, 1.0, 1.0, -1.0];
+    for (name, unstyled) in [("bracket.step", true), ("styled_bracket.step", false)] {
+        let scene = compile_scene_for_render_with_default_colour(
+            &fixture(name),
+            UpAxis::Y,
+            MaterialMode::Source,
+            fallback,
+            &mut Timings::default(),
+            &ImportControl::default(),
+        )
+        .unwrap();
+        let attributes = scene.geometries[0].source_attributes.as_ref().unwrap();
+        assert!(!attributes.is_empty());
+        assert!(attributes.iter().all(|a| (a.color == fallback) == unstyled));
+    }
+}
+
 /// T9 — appearance is metadata only. The styled fixture differs from the plain
 /// one solely in its presentation records, so the tessellated geometry must be
 /// byte-identical.

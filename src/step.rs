@@ -223,15 +223,25 @@ pub fn parse_step_scene_with_control(
     timings: &mut Timings,
     control: &ImportControl,
 ) -> anyhow::Result<StepScene> {
+    parse_step_scene_with_default_colour(bytes, timings, control, [1.0; 4])
+}
+
+pub(crate) fn parse_step_scene_with_default_colour(
+    bytes: &[u8],
+    timings: &mut Timings,
+    control: &ImportControl,
+    default_colour: [f32; 4],
+) -> anyhow::Result<StepScene> {
     let (table, text) = parse_step_table_input(bytes, timings, control)?;
 
     // Only attempt the assembly path on a file that declares occurrences; a
     // plain part file has no graph and must stay exactly where it was.
     if table.next_assembly_usage_occurrence.is_empty() {
-        return parse_step_table(table, &text, timings, control).map(StepScene::Flat);
+        return parse_step_table(table, &text, timings, control, default_colour)
+            .map(StepScene::Flat);
     }
 
-    match parse_step_table_assembly(table, timings, control) {
+    match parse_step_table_assembly(table, timings, control, default_colour) {
         Ok(scene) if !scene.occurrences.is_empty() => Ok(StepScene::Assembly(scene)),
         // A file that names occurrences but whose graph does not resolve, or
         // resolves to nothing renderable, degrades to the flat single-part
@@ -239,7 +249,7 @@ pub fn parse_step_scene_with_control(
         Ok(_) | Err(_) => {
             control.check()?;
             let (table, text) = parse_step_table_input(bytes, timings, control)?;
-            parse_step_table(table, &text, timings, control).map(StepScene::Flat)
+            parse_step_table(table, &text, timings, control, default_colour).map(StepScene::Flat)
         }
     }
 }
@@ -251,7 +261,7 @@ pub fn parse_step_scene_with_control(
 pub fn parse_step(bytes: &[u8], timings: &mut Timings) -> anyhow::Result<StepTriangleSoup> {
     let control = ImportControl::default();
     let (table, text) = parse_step_table_input(bytes, timings, &control)?;
-    parse_step_table(table, &text, timings, &control)
+    parse_step_table(table, &text, timings, &control, [1.0; 4])
 }
 
 /// The STEP table for a document, parsed once and handed to whichever scene
@@ -301,6 +311,7 @@ fn parse_step_table(
     text: &str,
     timings: &mut Timings,
     control: &ImportControl,
+    default_colour: [f32; 4],
 ) -> anyhow::Result<StepTriangleSoup> {
     control.check()?;
     // The source-declared spline-axis closure of every spline surface entity,
@@ -331,7 +342,7 @@ fn parse_step_table(
         if let Some((positions, indices)) = tessellated {
             // AP242 triangulated data carries no STEP presentation, so every
             // vertex keeps the identity colour and the default material rules.
-            let colors = vec![[1.0_f32; 4]; positions.len()];
+            let colors = vec![default_colour; positions.len()];
             return Ok((positions, indices, colors));
         }
         anyhow::bail!("STEP file contains no shells or tessellated faces");
@@ -430,7 +441,7 @@ fn parse_step_table(
                 // One face at a time, still keyed by source provenance, so the
                 // effective appearance joins on `definition_id` without
                 // touching how the face was meshed. Faces absent from the map
-                // keep the identity colour and the default material.
+                // use the configured default colour.
                 for (provenance, polygon) in mesh.faces {
                     control.check()?;
                     let color = provenance
@@ -438,7 +449,7 @@ fn parse_step_table(
                         .map(SourceEntityId::get)
                         .and_then(|id| face_appearances.get(&id))
                         .map(|appearance| appearance.color)
-                        .unwrap_or([1.0; 4]);
+                        .unwrap_or(default_colour);
                     append_polygon(&polygon, color, &mut positions, &mut indices, &mut colors);
                 }
                 faces.declared += mesh.tally.declared;
@@ -791,6 +802,7 @@ fn parse_step_table_assembly(
     table: Table,
     timings: &mut Timings,
     control: &ImportControl,
+    default_colour: [f32; 4],
 ) -> anyhow::Result<StepAssemblyScene> {
     control.check()?;
     let closure_map = lattice::spline_closure_map(&table);
@@ -950,7 +962,7 @@ fn parse_step_table_assembly(
                             .map(SourceEntityId::get)
                             .and_then(|id| face_appearances.get(&id))
                             .map(|appearance| appearance.color)
-                            .unwrap_or([1.0; 4]);
+                            .unwrap_or(default_colour);
                         append_polygon(polygon, color, &mut positions, &mut indices, &mut colors);
                     }
                     faces.declared += mesh.tally.declared;

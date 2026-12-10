@@ -88,7 +88,7 @@ fn vertex_main(input: VertexInput) -> VertexOutput {
     output.world_normal = normalize(normal_matrix * input.normal);
     output.tex_coord_0 = input.tex_coord_0;
     output.tex_coord_1 = input.tex_coord_1;
-    output.color = input.color;
+    output.color = select(input.color, globals.base_color, input.color.a < 0.0);
     return output;
 }
 

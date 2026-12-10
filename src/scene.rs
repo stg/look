@@ -283,7 +283,7 @@ pub fn compile_scene(
 ) -> anyhow::Result<CompiledScene> {
     match extension(path).as_str() {
         "glb" => compile_glb(path, up_axis, timings),
-        "stl" => compile_stl(path, up_axis, true, timings),
+        "stl" => compile_stl(path, up_axis, true, [1.0; 4], timings),
         "step" | "stp" => compile_step(path, up_axis, true, timings),
         other => bail!("unsupported scene extension '{other}'; expected GLB, STL, or STEP"),
     }
@@ -314,6 +314,26 @@ pub fn compile_scene_for_render_with_control(
     timings: &mut Timings,
     control: &crate::import_control::ImportControl,
 ) -> anyhow::Result<CompiledScene> {
+    compile_scene_for_render_with_default_colour(
+        path,
+        up_axis,
+        material_mode,
+        [1.0; 4],
+        timings,
+        control,
+    )
+}
+
+/// Compile a scene with the supplied linear RGBA for unstyled STEP and STL.
+/// A negative alpha defers colour selection to the renderer's base colour.
+pub fn compile_scene_for_render_with_default_colour(
+    path: &Path,
+    up_axis: UpAxis,
+    material_mode: MaterialMode,
+    default_colour: [f32; 4],
+    timings: &mut Timings,
+    control: &crate::import_control::ImportControl,
+) -> anyhow::Result<CompiledScene> {
     control.check()?;
     let result = match extension(path).as_str() {
         "glb" => compile_glb_for_render(path, up_axis, material_mode, timings),
@@ -321,12 +341,14 @@ pub fn compile_scene_for_render_with_control(
             path,
             up_axis,
             material_mode == MaterialMode::Source,
+            default_colour,
             timings,
         ),
         "step" | "stp" => compile_step_with_control(
             path,
             up_axis,
             material_mode == MaterialMode::Source,
+            default_colour,
             timings,
             control,
         ),
@@ -347,6 +369,7 @@ fn compile_stl(
     path: &Path,
     up_axis: UpAxis,
     include_source_materials: bool,
+    default_colour: [f32; 4],
     timings: &mut Timings,
 ) -> anyhow::Result<CompiledScene> {
     let bytes = timings.measure("read", || {
@@ -363,7 +386,7 @@ fn compile_stl(
         TriangleSoup {
             vertices,
             indices,
-            colors: vec![[1.0_f32; 4]; vertex_count],
+            colors: vec![default_colour; vertex_count],
         },
         source_hash,
         up_axis,
@@ -386,6 +409,7 @@ fn compile_step(
         path,
         up_axis,
         include_source_materials,
+        [1.0; 4],
         timings,
         &Default::default(),
     )
@@ -395,6 +419,7 @@ fn compile_step_with_control(
     path: &Path,
     up_axis: UpAxis,
     include_source_materials: bool,
+    default_colour: [f32; 4],
     timings: &mut Timings,
     control: &crate::import_control::ImportControl,
 ) -> anyhow::Result<CompiledScene> {
@@ -412,8 +437,9 @@ fn compile_step_with_control(
         path.to_string_lossy().into_owned(),
     ));
     control.check()?;
-    let scene = crate::step::parse_step_scene_with_control(&bytes, timings, control)
-        .with_context(|| format!("failed to load STEP scene '{}'", path.display()))?;
+    let scene =
+        crate::step::parse_step_scene_with_default_colour(&bytes, timings, control, default_colour)
+            .with_context(|| format!("failed to load STEP scene '{}'", path.display()))?;
     timings.record("parse", parse_started.elapsed());
     control.check()?;
 
