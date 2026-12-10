@@ -1,6 +1,7 @@
 # Reduced failure cases
 
-Reproduced with Look `daa3577`, Rust 1.96.1, release build, Windows x64.
+Unless stated otherwise, reproduced with Look `daa3577`, Rust 1.96.1,
+release build, Windows x64.
 The fixtures contain only the implicated geometry and its dependencies.
 
 | Finding | Cases | Evidence |
@@ -12,6 +13,7 @@ The fixtures contain only the implicated geometry and its dependencies.
 | Independent parity failure | 02-parity | [Lost face diagnostic](geometric-output/README.md#other-findings) |
 | Source edge/winding issues; no importer bug established for these symptoms | 04 edge, 07, 11 | [Source checks and controls](geometric-output/README.md#other-findings) |
 | Hyperbola conversion fails to terminate | A, B | [Minimal edges and solver findings](hyperbola-nearest-parameter/README.md) |
+| Surface representation drops assembly placements | Surface assembly | [Two occurrences and a one-entity control](assembly-placement/README.md) |
 
 From the checkout root, with Rust/Cargo and Python 3:
 
