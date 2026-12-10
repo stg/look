@@ -4,10 +4,11 @@ Unless stated otherwise, reproduced with Look `daa3577`, Rust 1.96.1,
 release build, Windows x64.
 The fixtures contain only the implicated geometry and its dependencies.
 
-The STEP import fixes cover the surface assembly, spline cases 01 and 02,
-and both hyperbola hangs. The table and reproduction commands below record
-the failures on the original revisions. The fixed cases also have Rust
-regression tests in `tests/assembly.rs` and `tests/step.rs`.
+The STEP fixes cover surface assembly placement, spline endpoints in cases 01
+and 02, both hyperbola hangs, the oversized cone, and all five reduced triangle
+fans. The table and reproduction commands below record the original failures.
+The fixed cases have Rust regressions in `tests/assembly.rs`, `tests/step.rs`,
+`tests/step_mesh.rs`, and `tests/step_mesh_fans.rs`.
 
 | Finding | Cases | Evidence |
 | --- | --- | --- |

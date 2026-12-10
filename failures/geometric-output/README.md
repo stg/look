@@ -29,8 +29,10 @@ Its circular boundaries have axial coordinates
 `2.672928114281` and `2.927071885719`: a span of `0.254143771438` source units.
 
 Expected compiled axial maximum: approximately `2.927072`.
-`bounds.rs` observes transformed Y bounds `[2.6729276, 20.182932]` before GPU
-rendering. The resulting image is an elongated cone. Mesher cause unresolved.
+`bounds.rs` observed transformed Y bounds `[2.6729276, 20.182932]` before GPU
+rendering. The mesher mistook a band spanning one turn for a cap and added
+the apex. Requiring net winding before closing a cap preserves both source
+rings. The fixed mesh has Y bounds `[2.6729276, 2.9270723]`.
 
 ## Triangle fans
 
@@ -50,7 +52,12 @@ infinite analytic surfaces. Every emitted vertex lies within 0.0001 source
 units of a declared surface; triangle interiors do not. `tolerance.rs` repeats
 the importer's diameter calculation (converted vertices plus five samples per
 edge) and its default 0.001 linear deflection. These are CPU mesh defects.
-For 08–10, each face rendered alone lacks the paired fan. Mesher cause unresolved.
+The sampling grid discarded clipped segments when their endpoints landed
+between existing samples of a source trim. The missing constraints let
+triangles span much of the cylinder. On certified periodic charts the fix
+ends those segments at existing trim samples and excludes sampling chords
+from boundary traversal counts. The five maximum centroid deviations above
+fall to 0.008306, 0.021079, 0.031775, 0.009282, and 0.006288, respectively.
 
 ## Other findings
 
