@@ -1,4 +1,4 @@
-"""Check the trim refusal and the assembly-scale control for each fixture."""
+"""Check that the trims survive at assembly and part scale."""
 
 import argparse
 import json
@@ -28,7 +28,7 @@ def main():
     os.environ.pop("TRUCK_FACE_DIAG_JSONL", None)
     os.environ.pop("TRUCK_FACE_DIAG", None)
     failed = False
-    for name, face in (("spline-corner", 14731), ("planar-trim", 20188)):
+    for name in ("spline-corner", "planar-trim"):
         coarse = (HERE / f"{name}.stepdata").read_text(encoding="utf-8")
         fine = coarse
         for old, new in (
@@ -39,18 +39,14 @@ def main():
             assert fine.count(old) == 1
             fine = fine.replace(old, new)
         with temporary("look-assembly-trim-") as directory:
-            for label, model, expected in (
-                ("assembly-scale", coarse, "ContradictoryDualParity"),
-                ("part-scale", fine, None),
-            ):
+            for label, model in (("assembly-scale", coarse), ("part-scale", fine)):
                 source = Path(directory) / f"{label}.step"
                 source.write_text(model, encoding="utf-8")
                 code, log, timed_out = run([executable, "inspect", source, "--json"], 10)
                 record(f"{name}-{label}", log)
                 actual = [(d["source_face_id"], d.get("terminal_reason")) for d in diagnostics(log)]
-                expected_losses = [(face, expected)] if expected else []
-                ok = code == 0 and not timed_out and actual == expected_losses
-                print(name, label, (expected or "both faces survive") if ok else "UNEXPECTED")
+                ok = code == 0 and not timed_out and not actual
+                print(name, label, "both faces survive" if ok else "UNEXPECTED")
                 failed |= not ok
     return int(failed)
 

@@ -18,7 +18,7 @@ The fixed cases have Rust regressions in `tests/assembly.rs`, `tests/step.rs`,
 | Large triangle fans violate chord tolerance | 04, 05, 08, 09, 10 | [Measured surface deviation](geometric-output/README.md#triangle-fans) |
 | Independent parity failure | 02-parity | [Lost face diagnostic](geometric-output/README.md#other-findings) |
 | Source edge discrepancies | 04 edge, 07 | [Source checks and controls](geometric-output/README.md#other-findings) |
-| Assembly-scale trimming rejects a spline corner and a planar face with a hole | Spline corner, planar trim | [Two-face reproductions](toadcore-trims/README.md) |
+| Assembly-scale trimming dropped a spline corner and a planar face with a hole. Fixed in `10f9f434` | Spline corner, planar trim | [Two-face reproductions](toadcore-trims/README.md) |
 | Hyperbola conversion fails to terminate | A, B | [Minimal edges and solver findings](hyperbola-nearest-parameter/README.md) |
 | Surface representation drops assembly placements | Surface assembly | [Two occurrences and a one-entity control](assembly-placement/README.md) |
 
