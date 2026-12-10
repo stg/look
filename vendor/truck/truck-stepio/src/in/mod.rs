@@ -780,11 +780,9 @@ impl Table {
                         self.shape_definition_representation
                             .insert(*id, Deserialize::deserialize(&record.parameter)?);
                     }
-                    "SHAPE_REPRESENTATION" => {
-                        self.shape_representation
-                            .insert(*id, Deserialize::deserialize(&record.parameter)?);
-                    }
-                    "ADVANCED_BREP_SHAPE_REPRESENTATION" => {
+                    "SHAPE_REPRESENTATION"
+                    | "ADVANCED_BREP_SHAPE_REPRESENTATION"
+                    | "MANIFOLD_SURFACE_SHAPE_REPRESENTATION" => {
                         self.shape_representation
                             .insert(*id, Deserialize::deserialize(&record.parameter)?);
                     }
@@ -3978,16 +3976,16 @@ impl EdgeCurve {
     /// assignments, each within the context tolerance (the `near_pt`
     /// semantics: Euclidean distance against `tau_rep * model_scale`).
     fn reconciles_edge_curve(ctx: &ToleranceCtx, curve: &Curve3D, p: Point3, q: Point3) -> bool {
-        let front = curve.front();
-        let back = curve.back();
+        let (start, end) = curve.evaluation_range();
+        let (front, back) = (curve.subs(start), curve.subs(end));
         let within = |a: Point3, b: Point3| (a - b).magnitude() <= ctx.length_margin();
         (within(front, p) && within(back, q)) || (within(front, q) && within(back, p))
     }
 
     /// Both endpoint residuals under the better of the two assignments.
     fn best_endpoint_residuals(curve: &Curve3D, p: Point3, q: Point3) -> (f64, f64) {
-        let front = curve.front();
-        let back = curve.back();
+        let (start, end) = curve.evaluation_range();
+        let (front, back) = (curve.subs(start), curve.subs(end));
         let front_p = (front - p).magnitude();
         let back_q = (back - q).magnitude();
         let front_q = (front - q).magnitude();
@@ -4108,17 +4106,13 @@ impl EdgeCurve {
                         );
                     let inv_mat = mat
                         .invert()
-                        .ok_or_else(|| "Failed to convert Circle".to_string())?;
+                        .ok_or_else(|| "Failed to convert Hyperbola".to_string())?;
                     let (p, q) = (inv_mat.transform_point(p), inv_mat.transform_point(q));
-                    let (u, v) = (
-                        UnitHyperbola::<Point3>::new()
-                            .search_nearest_parameter(p, None, 0)
-                            .ok_or_else(|| "the point is not on circle".to_string())?,
-                        UnitHyperbola::<Point3>::new()
-                            .search_nearest_parameter(q, None, 0)
-                            .ok_or_else(|| "the point is not on circle".to_string())?,
+                    // Reconciliation checks the resulting endpoints in source units.
+                    let unit = TrimmedCurve::new(
+                        UnitHyperbola::<Point3>::new(),
+                        (p.y.asinh(), q.y.asinh()),
                     );
-                    let unit = TrimmedCurve::new(UnitHyperbola::<Point3>::new(), (u, v));
                     let mut hyperbola = Processor::new(unit);
                     hyperbola.transform_by(mat);
                     Curve3D::Conic(Conic3D::Hyperbola(hyperbola))
