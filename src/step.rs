@@ -1300,6 +1300,7 @@ mod tests {
                 use_id: Some(SourceEntityId::new(12)),
                 definition_id: Some(SourceEntityId::new(7)),
                 surface_id: None,
+                surface_axes_swapped: false,
                 outer_bound: truck_topology::compress::OuterBoundStanding::NotRetained,
             },
             reason: FaceLossReason::EdgeCurveConversionFailed,
