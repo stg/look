@@ -351,6 +351,7 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
             .light_intensity
             .unwrap_or(if f3d_match { 1.0 } else { 0.85 }),
         color: args.light_color,
+        ..Default::default()
     };
     let views = args
         .views

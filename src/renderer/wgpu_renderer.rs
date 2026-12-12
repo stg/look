@@ -13,7 +13,9 @@ use wgpu::util::DeviceExt;
 
 use crate::{
     camera::PreparedCamera,
-    config::{LightingConfig, LightingPreset, MaterialMode, RenderConfig, parse_hex_color},
+    config::{
+        CameraKind, LightingConfig, LightingPreset, MaterialMode, RenderConfig, parse_hex_color,
+    },
     renderer::{HardwareFingerprint, RenderBatch, RenderedImage, RenderedTile, Renderer},
     scene::{
         AlphaMode, CompiledScene, SourceMaterial, SourceVertexAttributes, TextureWrap, Vertex,
@@ -37,6 +39,9 @@ struct GlobalsRaw {
     base_color: [f32; 4],
     camera_position: [f32; 4],
     ambient: [f32; 4],
+    camera_basis: [[f32; 4]; 3],
+    model_center: [f32; 4],
+    lighting_settings: [f32; 4],
 }
 
 #[repr(C)]
@@ -353,7 +358,13 @@ impl WgpuRenderer {
                     .device
                     .create_shader_module(wgpu::ShaderModuleDescriptor {
                         label: Some("look technical shader"),
-                        source: wgpu::ShaderSource::Wgsl(include_str!("technical.wgsl").into()),
+                        source: wgpu::ShaderSource::Wgsl(
+                            concat!(
+                                include_str!("thumbnail_lighting.wgsl"),
+                                include_str!("technical.wgsl"),
+                            )
+                            .into(),
+                        ),
                     });
                 let layout = self
                     .device
@@ -375,7 +386,11 @@ impl WgpuRenderer {
                     .create_shader_module(wgpu::ShaderModuleDescriptor {
                         label: Some("look source material shader"),
                         source: wgpu::ShaderSource::Wgsl(
-                            include_str!("source_material.wgsl").into(),
+                            concat!(
+                                include_str!("thumbnail_lighting.wgsl"),
+                                include_str!("source_material.wgsl"),
+                            )
+                            .into(),
                         ),
                     });
                 let layout = self
@@ -1234,7 +1249,10 @@ fn globals_raw(
     light_color: [f32; 4],
 ) -> GlobalsRaw {
     let (light_directions, light_colors, ambient) = match lighting.preset {
-        LightingPreset::Technical => {
+        LightingPreset::Technical
+        | LightingPreset::Directional
+        | LightingPreset::Softbox
+        | LightingPreset::Studio => {
             let mut directions = [[0.0; 4]; 5];
             let mut colors = [[0.0; 4]; 5];
             directions[0] = [
@@ -1253,6 +1271,18 @@ fn globals_raw(
         }
         LightingPreset::F3dMatch => f3d_35_light_kit(camera, lighting.intensity),
     };
+    let mode = match lighting.preset {
+        LightingPreset::Technical | LightingPreset::F3dMatch => 0.0,
+        LightingPreset::Directional => 1.0,
+        LightingPreset::Softbox => 2.0,
+        LightingPreset::Studio => 3.0,
+    };
+    let center = Vec3::from_array(camera.target);
+    let forward = (Vec3::from_array(camera.position) - center).normalize_or_zero();
+    let right = Vec3::from_array(camera.up)
+        .cross(forward)
+        .normalize_or_zero();
+    let up = forward.cross(right);
     GlobalsRaw {
         view_projection: camera.view_projection.to_cols_array_2d(),
         light_directions,
@@ -1265,6 +1295,18 @@ fn globals_raw(
             1.0,
         ],
         ambient: [ambient, 0.0, 0.0, 0.0],
+        camera_basis: [right, up, forward].map(|axis| axis.extend(0.0).to_array()),
+        model_center: center.extend(camera.radius.recip()).to_array(),
+        lighting_settings: [
+            mode,
+            lighting.surface_roughness.unwrap_or(-1.0),
+            if camera.kind == CameraKind::Orthographic {
+                1.0
+            } else {
+                0.0
+            },
+            0.0,
+        ],
     }
 }
 

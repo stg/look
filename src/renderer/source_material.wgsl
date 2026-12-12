@@ -1,14 +1,3 @@
-const PI: f32 = 3.141592653589793;
-
-struct CameraLighting {
-    view_projection: mat4x4<f32>,
-    light_directions: array<vec4<f32>, 5>,
-    light_colors: array<vec4<f32>, 5>,
-    base_color: vec4<f32>,
-    camera_position: vec4<f32>,
-    ambient: vec4<f32>,
-};
-
 struct MaterialParameters {
     base_color_factor: vec4<f32>,
     emissive_alpha_cutoff: vec4<f32>,
@@ -16,9 +5,6 @@ struct MaterialParameters {
     tex_coord_sets: vec4<f32>,
     occlusion_alpha_mode: vec4<f32>,
 };
-
-@group(0) @binding(0)
-var<uniform> globals: CameraLighting;
 
 @group(1) @binding(0)
 var<uniform> material: MaterialParameters;
@@ -104,16 +90,6 @@ fn distribution_ggx(normal: vec3<f32>, half_vector: vec3<f32>, roughness: f32) -
     return a2 / max(PI * denominator * denominator, 0.0001);
 }
 
-fn geometry_schlick_ggx(n_dot_v: f32, roughness: f32) -> f32 {
-    let r = roughness + 1.0;
-    let k = r * r / 8.0;
-    return n_dot_v / max(n_dot_v * (1.0 - k) + k, 0.0001);
-}
-
-fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
-    return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_theta, 5.0);
-}
-
 fn mapped_normal(input: VertexOutput, front_facing: bool) -> vec3<f32> {
     var geometric = normalize(input.world_normal);
     if (!front_facing) {
@@ -142,6 +118,34 @@ fn mapped_normal(input: VertexOutput, front_facing: bool) -> vec3<f32> {
     return normalize(mat3x3<f32>(tangent, bitangent, geometric) * sampled);
 }
 
+fn legacy_direct(world_position: vec3<f32>, normal: vec3<f32>,
+                 base: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
+    let toward_camera = normalize(globals.camera_position.xyz - world_position);
+    let n_dot_v = max(dot(normal, toward_camera), 0.0);
+    let f0 = mix(vec3<f32>(0.04), base, metallic);
+    var direct = vec3<f32>(0.0);
+    for (var index = 0u; index < 5u; index += 1u) {
+        if (globals.light_colors[index].w <= 0.0) {
+            continue;
+        }
+        let toward_light = normalize(-globals.light_directions[index].xyz);
+        let half_vector = normalize(toward_camera + toward_light);
+        let n_dot_l = max(dot(normal, toward_light), 0.0);
+        let h_dot_v = max(dot(half_vector, toward_camera), 0.0);
+        let fresnel = fresnel_schlick(h_dot_v, f0);
+        let distribution = distribution_ggx(normal, half_vector, roughness);
+        let geometry = geometry_schlick_ggx(n_dot_v, roughness)
+            * geometry_schlick_ggx(n_dot_l, roughness);
+        let specular = distribution * geometry * fresnel / max(4.0 * n_dot_v * n_dot_l, 0.0001);
+        let diffuse_weight = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+        direct += (diffuse_weight * base / PI + specular)
+            * globals.light_colors[index].rgb
+            * globals.light_colors[index].w
+            * n_dot_l;
+    }
+    return direct;
+}
+
 @fragment
 fn fragment_main(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let base_uv = selected_uv(material.tex_coord_sets.x, input.tex_coord_0, input.tex_coord_1);
@@ -162,31 +166,13 @@ fn fragment_main(input: VertexOutput, @builtin(front_facing) front_facing: bool)
     let mr_uv = selected_uv(material.tex_coord_sets.y, input.tex_coord_0, input.tex_coord_1);
     let mr = textureSample(metallic_roughness_texture, metallic_roughness_sampler, mr_uv);
     let metallic = clamp(mr.b * material.metallic_roughness_normal_occlusion.x, 0.0, 1.0);
-    let roughness = clamp(mr.g * material.metallic_roughness_normal_occlusion.y, 0.045, 1.0);
+    let roughness = surface_roughness(mr.g * material.metallic_roughness_normal_occlusion.y);
     let normal = mapped_normal(input, front_facing);
-    let toward_camera = normalize(globals.camera_position.xyz - input.world_position);
-    let n_dot_v = max(dot(normal, toward_camera), 0.0);
-
-    let f0 = mix(vec3<f32>(0.04), base.rgb, metallic);
-    var direct = vec3<f32>(0.0);
-    for (var index = 0u; index < 5u; index += 1u) {
-        if (globals.light_colors[index].w <= 0.0) {
-            continue;
-        }
-        let toward_light = normalize(-globals.light_directions[index].xyz);
-        let half_vector = normalize(toward_camera + toward_light);
-        let n_dot_l = max(dot(normal, toward_light), 0.0);
-        let h_dot_v = max(dot(half_vector, toward_camera), 0.0);
-        let fresnel = fresnel_schlick(h_dot_v, f0);
-        let distribution = distribution_ggx(normal, half_vector, roughness);
-        let geometry = geometry_schlick_ggx(n_dot_v, roughness)
-            * geometry_schlick_ggx(n_dot_l, roughness);
-        let specular = distribution * geometry * fresnel / max(4.0 * n_dot_v * n_dot_l, 0.0001);
-        let diffuse_weight = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
-        direct += (diffuse_weight * base.rgb / PI + specular)
-            * globals.light_colors[index].rgb
-            * globals.light_colors[index].w
-            * n_dot_l;
+    var direct: vec3<f32>;
+    if globals.lighting_settings.x > 0.0 {
+        direct = thumbnail_direct(input.world_position, normal, base.rgb, metallic, roughness);
+    } else {
+        direct = legacy_direct(input.world_position, normal, base.rgb, metallic, roughness);
     }
 
     let occlusion_uv = selected_uv(

@@ -30,6 +30,9 @@ pub enum MaterialMode {
 pub enum LightingPreset {
     Technical,
     F3dMatch,
+    Directional,
+    Softbox,
+    Studio,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +181,8 @@ pub struct LightingConfig {
     pub intensity: f32,
     #[serde(default = "default_light_color")]
     pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_roughness: Option<f32>,
 }
 
 impl Default for LightingConfig {
@@ -188,6 +193,7 @@ impl Default for LightingConfig {
             direction: default_light_direction(),
             intensity: default_light_intensity(),
             color: default_light_color(),
+            surface_roughness: None,
         }
     }
 }

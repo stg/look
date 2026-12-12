@@ -139,10 +139,12 @@ fn camera_path(bounds: &Bounds, resolution: [u32; 2], frames: usize) -> Vec<Prep
                 .normalize();
             PreparedCamera {
                 id: format!("path-{frame:04}"),
+                kind: look::config::CameraKind::Perspective,
                 view_projection: projection * Mat4::look_at_rh(position, target, Vec3::Y),
                 position: position.to_array(),
                 target: target.to_array(),
                 up: Vec3::Y.to_array(),
+                radius: (size.length() * 0.5).max(1.0e-3),
             }
         })
         .collect()

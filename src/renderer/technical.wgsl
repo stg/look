@@ -1,15 +1,3 @@
-struct CameraLighting {
-    view_projection: mat4x4<f32>,
-    light_directions: array<vec4<f32>, 5>,
-    light_colors: array<vec4<f32>, 5>,
-    base_color: vec4<f32>,
-    camera_position: vec4<f32>,
-    ambient: vec4<f32>,
-};
-
-@group(0) @binding(0)
-var<uniform> globals: CameraLighting;
-
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -25,6 +13,7 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) @invariant clip_position: vec4<f32>,
     @location(0) world_normal: vec3<f32>,
+    @location(1) world_position: vec3<f32>,
 };
 
 @vertex
@@ -45,12 +34,18 @@ fn vertex_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
     output.clip_position = globals.view_projection * world_position;
     output.world_normal = normalize(normal_matrix * input.normal);
+    output.world_position = world_position.xyz;
     return output;
 }
 
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let normal = normalize(input.world_normal);
+    if globals.lighting_settings.x > 0.0 {
+        let base = globals.base_color.rgb;
+        let direct = thumbnail_direct(input.world_position, normal, base, 0.0, surface_roughness(0.48));
+        return vec4(direct + base * globals.ambient.x, globals.base_color.a);
+    }
     var lighting = vec3<f32>(globals.ambient.x);
     for (var index = 0u; index < 5u; index += 1u) {
         if (globals.light_colors[index].w <= 0.0) {

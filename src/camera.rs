@@ -8,10 +8,12 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct PreparedCamera {
     pub id: String,
+    pub kind: CameraKind,
     pub view_projection: Mat4,
     pub position: [f32; 3],
     pub target: [f32; 3],
     pub up: [f32; 3],
+    pub radius: f32,
 }
 
 pub fn prepare_camera(view: &ViewConfig, bounds: &Bounds, resolution: [u32; 2]) -> PreparedCamera {
@@ -89,10 +91,12 @@ pub fn prepare_camera(view: &ViewConfig, bounds: &Bounds, resolution: [u32; 2]) 
     let view_matrix = Mat4::look_at_rh(position, center, up);
     PreparedCamera {
         id: view.id.clone(),
+        kind: view.kind,
         view_projection: projection * view_matrix,
         position: position.to_array(),
         target: center.to_array(),
         up: up.to_array(),
+        radius,
     }
 }
 
