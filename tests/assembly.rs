@@ -279,7 +279,7 @@ fn definition_geometry_stays_local_and_transform_applies_once() {
         .iter()
         .position(|definition| definition.node_name == "partD")
         .expect("partD definition must exist");
-    let (positions, _, _) = &scene.definitions[d_definition].soup;
+    let (positions, _, _) = &scene.definitions[d_definition].mesh.soup;
     let mut max_extent = 0.0_f32;
     for position in positions {
         max_extent = max_extent

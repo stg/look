@@ -21,6 +21,9 @@ use crate::{
     timing::Timings,
 };
 
+#[path = "strokes.rs"]
+mod strokes;
+
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const COPY_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -76,6 +79,7 @@ struct InstanceRaw {
 }
 
 struct Draw {
+    geometry: usize,
     indices: Range<u32>,
     instances: Range<u32>,
     material: usize,
@@ -151,8 +155,9 @@ struct ViewResources {
     sample_count: u32,
     output_texture: wgpu::Texture,
     output_view: wgpu::TextureView,
-    _multisample_texture: Option<wgpu::Texture>,
-    multisample_view: Option<wgpu::TextureView>,
+    _surface_texture: Option<wgpu::Texture>,
+    surface_view: Option<wgpu::TextureView>,
+    stroke_targets: Option<strokes::StrokeTargets>,
     _depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
     readback: wgpu::Buffer,
@@ -161,6 +166,8 @@ struct ViewResources {
 }
 
 pub struct WgpuRenderer {
+    stroke_pipelines: Vec<(MaterialMode, u32, strokes::Strokes)>,
+    stroke_mesh: Option<(String, bool, Option<strokes::StrokeMesh>)>,
     normal_pipelines: Vec<(MaterialMode, u32, wgpu::RenderPipeline)>,
     ao_single: [Option<super::ssao::Ssao>; 2],
     ao_multisample: [Option<super::ssao::Ssao>; 2],
@@ -212,11 +219,12 @@ impl WgpuRenderer {
         };
         let timestamp_queries = std::env::var_os("LOOK_GPU_TIMESTAMPS").is_some()
             && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
-        let required_features = if timestamp_queries {
+        let mut required_features = if timestamp_queries {
             wgpu::Features::TIMESTAMP_QUERY
         } else {
             wgpu::Features::empty()
         };
+        required_features |= adapter.features() & wgpu::Features::PRIMITIVE_INDEX;
         // wgpu's portable default is 256 MiB, but large photogrammetry and
         // foliage scenes can legitimately need a larger packed vertex buffer.
         // Request only the adapter's native buffer-size limit; keep every
@@ -282,6 +290,8 @@ impl WgpuRenderer {
         timings.record("gpu_layout", pipeline_started.elapsed());
 
         Ok(Self {
+            stroke_pipelines: Vec::new(),
+            stroke_mesh: None,
             normal_pipelines: Vec::new(),
             ao_single: [None, None],
             ao_multisample: [None, None],
@@ -524,12 +534,18 @@ impl WgpuRenderer {
                 let normal = instance.normal_transform.to_cols_array_2d();
                 instances.push(InstanceRaw {
                     model: instance.transform.to_cols_array_2d(),
-                    normal_0: [normal[0][0], normal[0][1], normal[0][2], 0.0],
+                    normal_0: [
+                        normal[0][0],
+                        normal[0][1],
+                        normal[0][2],
+                        (index_ranges[geometry].start / 3) as f32,
+                    ],
                     normal_1: [normal[1][0], normal[1][1], normal[1][2], 0.0],
                     normal_2: [normal[2][0], normal[2][1], normal[2][2], 0.0],
                 });
             }
             draws.push(Draw {
+                geometry,
                 indices: index_ranges[geometry].clone(),
                 instances: instance_start..instances.len() as u32,
                 material,
@@ -1357,22 +1373,72 @@ impl Renderer for WgpuRenderer {
         let width = render.resolution[0];
         let height = render.resolution[1];
         let sample_count = if render.antialias { 4 } else { 1 };
+        let draw_edges = render.edges && render.edge_strength > 0.0;
+        let draw_ao = render.ambient_occlusion && render.ao_strength > 0.0;
+        let projected_effects = (draw_edges || draw_ao)
+            && render.atlas_columns.is_none()
+            && self.device.features().contains(wgpu::Features::PRIMITIVE_INDEX)
+            // Transparent and two-sided materials keep the screen-space effects.
+            && (render.material_mode != MaterialMode::Source
+                || scene.materials.iter().all(|material| {
+                    material.alpha_mode == AlphaMode::Opaque && !material.double_sided
+                }));
+        if projected_effects
+            && self
+                .stroke_mesh
+                .as_ref()
+                .is_none_or(|(hash, has_edges, mesh)| {
+                    hash != &scene.source_hash
+                        || (*has_edges != draw_edges && (mesh.is_none() || draw_edges))
+                })
+        {
+            let start = Instant::now();
+            self.stroke_mesh = Some((
+                scene.source_hash.clone(),
+                draw_edges,
+                strokes::StrokeMesh::new(&self.device, scene, draw_edges),
+            ));
+            timings.record("stroke_mesh", start.elapsed());
+        }
+        let use_strokes = projected_effects
+            && self
+                .stroke_mesh
+                .as_ref()
+                .is_some_and(|(_, _, mesh)| mesh.is_some());
+        let legacy_edges = render.edges && !use_strokes;
+        if use_strokes
+            && !self
+                .stroke_pipelines
+                .iter()
+                .any(|(mode, samples, _)| *mode == render.material_mode && *samples == sample_count)
+        {
+            self.stroke_pipelines.push((
+                render.material_mode,
+                sample_count,
+                strokes::Strokes::new(
+                    &self.device,
+                    &self.bind_group_layout,
+                    render.material_mode,
+                    sample_count,
+                ),
+            ));
+        }
         self.ensure_pipeline(render.material_mode, sample_count, &mut timings);
-        if render.ambient_occlusion || render.edges {
+        if !use_strokes && (render.ambient_occlusion || legacy_edges) {
             let slot = if sample_count > 1 {
-                &mut self.ao_multisample[usize::from(render.edges)]
+                &mut self.ao_multisample[usize::from(legacy_edges)]
             } else {
-                &mut self.ao_single[usize::from(render.edges)]
+                &mut self.ao_single[usize::from(legacy_edges)]
             };
             if slot.is_none() {
                 *slot = Some(super::ssao::Ssao::new(
                     &self.device,
                     sample_count,
-                    render.edges,
+                    legacy_edges,
                 ));
             }
         }
-        if render.edges
+        if legacy_edges
             && !self
                 .normal_pipelines
                 .iter()
@@ -1448,8 +1514,19 @@ impl Renderer for WgpuRenderer {
         let padded_bytes_per_row = align_to(width * 4, COPY_ALIGNMENT);
         let readback_size = u64::from(padded_bytes_per_row) * u64::from(height);
         let background = parse_hex_color(&render.background)?;
+        let clear = if use_strokes { [0.0; 4] } else { background };
         let base_color = parse_hex_color(&render.base_color)?;
         let light_color = parse_hex_color(&lighting.color)?;
+        let stroke_pipeline = self
+            .stroke_pipelines
+            .iter()
+            .find(|(mode, samples, _)| *mode == render.material_mode && *samples == sample_count)
+            .map(|(_, _, p)| p);
+        let stroke_mesh = self
+            .stroke_mesh
+            .as_ref()
+            .and_then(|(_, _, mesh)| mesh.as_ref());
+        let separate_surface = sample_count > 1 || use_strokes;
         let target_started = Instant::now();
         let mut available_resources = mem::take(&mut self.view_pool);
         let mut resources = Vec::with_capacity(cameras.len());
@@ -1460,6 +1537,7 @@ impl Renderer for WgpuRenderer {
                 resource.width == width
                     && resource.height == height
                     && resource.sample_count == sample_count
+                    && resource.stroke_targets.is_some() == use_strokes
             }) {
                 let mut resource = available_resources.swap_remove(index);
                 resource.id.clone_from(&camera.id);
@@ -1472,16 +1550,16 @@ impl Renderer for WgpuRenderer {
             let output_texture =
                 create_color_texture(&self.device, width, height, 1, "look output");
             let output_view = output_texture.create_view(&Default::default());
-            let multisample_texture = (sample_count > 1).then(|| {
+            let surface_texture = separate_surface.then(|| {
                 create_color_texture(
                     &self.device,
                     width,
                     height,
                     sample_count,
-                    "look multisample color",
+                    "look surface color",
                 )
             });
-            let multisample_view = multisample_texture
+            let surface_view = surface_texture
                 .as_ref()
                 .map(|texture| texture.create_view(&Default::default()));
             let depth_texture = create_depth_texture(&self.device, width, height, sample_count);
@@ -1514,8 +1592,11 @@ impl Renderer for WgpuRenderer {
                 sample_count,
                 output_texture,
                 output_view,
-                _multisample_texture: multisample_texture,
-                multisample_view,
+                _surface_texture: surface_texture,
+                surface_view,
+                stroke_targets: use_strokes.then(|| {
+                    strokes::StrokeTargets::new(&self.device, render.resolution, sample_count)
+                }),
                 _depth_texture: depth_texture,
                 depth_view,
                 readback,
@@ -1575,7 +1656,7 @@ impl Renderer for WgpuRenderer {
         };
         for (resource_index, resource) in resources.iter().enumerate() {
             let color_view = resource
-                .multisample_view
+                .surface_view
                 .as_ref()
                 .unwrap_or(&resource.output_view);
             {
@@ -1584,16 +1665,14 @@ impl Renderer for WgpuRenderer {
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: color_view,
                         depth_slice: None,
-                        resolve_target: resource
-                            .multisample_view
-                            .as_ref()
-                            .map(|_| &resource.output_view),
+                        resolve_target: (sample_count > 1 && !use_strokes)
+                            .then_some(&resource.output_view),
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color {
-                                r: f64::from(background[0] * background[3]),
-                                g: f64::from(background[1] * background[3]),
-                                b: f64::from(background[2] * background[3]),
-                                a: f64::from(background[3]),
+                                r: f64::from(clear[0] * clear[3]),
+                                g: f64::from(clear[1] * clear[3]),
+                                b: f64::from(clear[2] * clear[3]),
+                                a: f64::from(clear[3]),
                             }),
                             store: wgpu::StoreOp::Store,
                         },
@@ -1654,7 +1733,23 @@ impl Renderer for WgpuRenderer {
                     }
                 }
             }
-            let normals = render.edges.then(|| {
+            if let Some(targets) = &resource.stroke_targets {
+                stroke_pipeline.unwrap().draw(
+                    &self.device,
+                    &mut encoder,
+                    &gpu_scene,
+                    stroke_mesh.unwrap(),
+                    &cameras[resource_index],
+                    &resource.bind_group,
+                    render,
+                    background,
+                    targets,
+                    color_view,
+                    &resource.depth_view,
+                    &resource.output_view,
+                );
+            }
+            let normals = legacy_edges.then(|| {
                 self.draw_normals(
                     &mut encoder,
                     &gpu_scene,
@@ -1670,24 +1765,25 @@ impl Renderer for WgpuRenderer {
             let normal_view = normals
                 .as_ref()
                 .map(|texture| texture.create_view(&Default::default()));
-            let occluded = (render.ambient_occlusion || render.edges).then(|| {
-                let effect = if sample_count > 1 {
-                    self.ao_multisample[usize::from(render.edges)].as_ref()
-                } else {
-                    self.ao_single[usize::from(render.edges)].as_ref()
-                }
-                .expect("AO pipeline initialized");
-                effect.apply(
-                    &self.device,
-                    &mut encoder,
-                    &resource.output_texture,
-                    &resource.depth_view,
-                    normal_view.as_ref(),
-                    &cameras[resource_index..resource_index + 1],
-                    render,
-                    1,
-                )
-            });
+            let occluded =
+                (!use_strokes && (render.ambient_occlusion || legacy_edges)).then(|| {
+                    let effect = if sample_count > 1 {
+                        self.ao_multisample[usize::from(legacy_edges)].as_ref()
+                    } else {
+                        self.ao_single[usize::from(legacy_edges)].as_ref()
+                    }
+                    .expect("AO pipeline initialized");
+                    effect.apply(
+                        &self.device,
+                        &mut encoder,
+                        &resource.output_texture,
+                        &resource.depth_view,
+                        normal_view.as_ref(),
+                        &cameras[resource_index..resource_index + 1],
+                        render,
+                        1,
+                    )
+                });
             encoder.copy_texture_to_buffer(
                 occluded
                     .as_ref()
@@ -2215,7 +2311,7 @@ fn create_color_texture(
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::TEXTURE_BINDING
         } else {
-            wgpu::TextureUsages::RENDER_ATTACHMENT
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
         },
         view_formats: &[],
     })

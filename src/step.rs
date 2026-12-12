@@ -173,11 +173,17 @@ fn emit_import_diagnostic(
 /// unwelded, so every vertex of one source face carries that face's colour.
 pub type StepTriangleSoup = (Vec<[f32; 3]>, Vec<u32>, Vec<[f32; 4]>);
 
+pub struct StepRenderMesh {
+    pub soup: StepTriangleSoup,
+    pub normals: Vec<[f32; 3]>,
+    pub face_ids: Vec<u32>,
+}
+
 /// One unique definition's tessellated geometry, definition-local.
 pub struct AssemblyDefinition {
     /// The source product name this definition belongs to.
     pub node_name: String,
-    pub soup: StepTriangleSoup,
+    pub mesh: StepRenderMesh,
 }
 
 /// One source occurrence: which definition to render and where in world space.
@@ -205,7 +211,7 @@ pub struct StepAssemblyScene {
 /// Which scene shape a STEP document has.
 pub enum StepScene {
     /// No meaningful assembly occurrence graph: today's flat single-part path.
-    Flat(StepTriangleSoup),
+    Flat(StepRenderMesh),
     /// A source assembly graph, resolved into definitions and occurrences.
     Assembly(StepAssemblyScene),
 }
@@ -261,7 +267,7 @@ pub(crate) fn parse_step_scene_with_default_colour(
 pub fn parse_step(bytes: &[u8], timings: &mut Timings) -> anyhow::Result<StepTriangleSoup> {
     let control = ImportControl::default();
     let (table, text) = parse_step_table_input(bytes, timings, &control)?;
-    parse_step_table(table, &text, timings, &control, [1.0; 4])
+    Ok(parse_step_table(table, &text, timings, &control, [1.0; 4])?.soup)
 }
 
 /// The STEP table for a document, parsed once and handed to whichever scene
@@ -312,7 +318,7 @@ fn parse_step_table(
     timings: &mut Timings,
     control: &ImportControl,
     default_colour: [f32; 4],
-) -> anyhow::Result<StepTriangleSoup> {
+) -> anyhow::Result<StepRenderMesh> {
     control.check()?;
     // The source-declared spline-axis closure of every spline surface entity,
     // read from the STEP table before conversion erases it. Keyed by surface
@@ -343,7 +349,11 @@ fn parse_step_table(
             // AP242 triangulated data carries no STEP presentation, so every
             // vertex keeps the identity colour and the default material rules.
             let colors = vec![default_colour; positions.len()];
-            return Ok((positions, indices, colors));
+            return Ok(StepRenderMesh {
+                soup: (positions, indices, colors),
+                normals: Vec::new(),
+                face_ids: Vec::new(),
+            });
         }
         anyhow::bail!("STEP file contains no shells or tessellated faces");
     }
@@ -429,6 +439,9 @@ fn parse_step_table(
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     let mut colors = Vec::new();
+    let mut normals = Vec::new();
+    let mut face_ids = Vec::new();
+    let mut face_id = 0;
     let mut failures = Vec::new();
     let mut faces = FaceTally::default();
     let mut lost_faces: Vec<FaceProvenance> = Vec::new();
@@ -450,7 +463,17 @@ fn parse_step_table(
                         .and_then(|id| face_appearances.get(&id))
                         .map(|appearance| appearance.color)
                         .unwrap_or(default_colour);
-                    append_polygon(&polygon, color, &mut positions, &mut indices, &mut colors);
+                    face_id += 1;
+                    append_polygon(
+                        &polygon,
+                        color,
+                        face_id,
+                        &mut positions,
+                        &mut indices,
+                        &mut colors,
+                        &mut normals,
+                        &mut face_ids,
+                    );
                 }
                 faces.declared += mesh.tally.declared;
                 faces.total += mesh.tally.total;
@@ -486,7 +509,11 @@ fn parse_step_table(
         &unresolved_styles,
     );
 
-    Ok((positions, indices, colors))
+    Ok(StepRenderMesh {
+        soup: (positions, indices, colors),
+        normals,
+        face_ids,
+    })
 }
 
 /// Report every loss a STEP tessellation incurred, in the shape the flat path
@@ -952,6 +979,9 @@ fn parse_step_table_assembly(
         let mut positions = Vec::new();
         let mut indices = Vec::new();
         let mut colors = Vec::new();
+        let mut normals = Vec::new();
+        let mut face_ids = Vec::new();
+        let mut face_id = 0;
         for mesh in ids.iter().filter_map(|shell_id| meshed.get(shell_id)) {
             match mesh {
                 Ok(mesh) => {
@@ -963,7 +993,17 @@ fn parse_step_table_assembly(
                             .and_then(|id| face_appearances.get(&id))
                             .map(|appearance| appearance.color)
                             .unwrap_or(default_colour);
-                        append_polygon(polygon, color, &mut positions, &mut indices, &mut colors);
+                        face_id += 1;
+                        append_polygon(
+                            polygon,
+                            color,
+                            face_id,
+                            &mut positions,
+                            &mut indices,
+                            &mut colors,
+                            &mut normals,
+                            &mut face_ids,
+                        );
                     }
                     faces.declared += mesh.tally.declared;
                     faces.total += mesh.tally.total;
@@ -992,7 +1032,11 @@ fn parse_step_table_assembly(
         definition_of_node.insert(node_indices[definition_index], definitions.len());
         definitions.push(AssemblyDefinition {
             node_name: node_names[definition_index].clone(),
-            soup: (positions, indices, colors),
+            mesh: StepRenderMesh {
+                soup: (positions, indices, colors),
+                normals,
+                face_ids,
+            },
         });
     }
     report_step_losses(
@@ -1195,17 +1239,17 @@ fn model_tolerance(diameter: f64) -> f64 {
     }
 }
 
-/// Flatten a meshed shell, dropping the per-face indexing in favour of one
-/// flat vertex buffer. Triangles are emitted unwelded so that creased edges
-/// keep their own normals when the caller generates them, and every vertex of
-/// one source face carries that face's effective colour — adjacent faces keep
-/// separate vertex records, so colour discontinuities survive naturally.
+/// Keep the oriented surface normals and face ownership on the tessellated mesh.
+#[allow(clippy::too_many_arguments)]
 fn append_polygon(
     polygon: &PolygonMesh,
     color: [f32; 4],
+    face_id: u32,
     positions: &mut Vec<[f32; 3]>,
     indices: &mut Vec<u32>,
     colors: &mut Vec<[f32; 4]>,
+    normals: &mut Vec<[f32; 3]>,
+    face_ids: &mut Vec<u32>,
 ) {
     let vertices = polygon.positions();
     // The triangle count is known, and these buffers reach tens of megabytes
@@ -1216,8 +1260,26 @@ fn append_polygon(
     positions.reserve(incoming);
     indices.reserve(incoming);
     colors.reserve(incoming);
+    normals.reserve(incoming);
+    face_ids.reserve(polygon.tri_faces().len());
     for face in polygon.tri_faces() {
+        let [a, b, c] = face.map(|vertex| {
+            let p = vertices[vertex.pos];
+            glam::DVec3::new(p.x, p.y, p.z)
+        });
+        let geometric = (b - a)
+            .cross(c - a)
+            .try_normalize()
+            .unwrap_or(glam::DVec3::Y);
+        face_ids.push(face_id);
         for vertex in face {
+            let normal = vertex
+                .nor
+                .and_then(|index| polygon.normals().get(index))
+                .and_then(|n| glam::DVec3::new(n.x, n.y, n.z).try_normalize())
+                .filter(|n| n.dot(geometric) > 0.0)
+                .unwrap_or(geometric);
+            normals.push(normal.as_vec3().to_array());
             let point = vertices[vertex.pos];
             indices.push(positions.len() as u32);
             positions.push([point.x as f32, point.y as f32, point.z as f32]);

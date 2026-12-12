@@ -4,7 +4,7 @@ use look::{
         CameraKind, LightingConfig, MaterialMode, NamedView, RenderConfig, UpAxis, ViewConfig,
     },
     renderer::{RenderedImage, Renderer, WgpuRenderer},
-    scene::compile_scene,
+    scene::{Bounds, compile_scene},
     timing::Timings,
 };
 
@@ -17,8 +17,13 @@ fn crease_darkening(before: &RenderedImage, after: &RenderedImage, x: i32) -> u6
         }
     }
     for (a, b) in before.rgba.chunks_exact(4).zip(after.rgba.chunks_exact(4)) {
-        assert_eq!(a[3], b[3], "edges must preserve alpha");
-        assert!((0..3).all(|i| b[i] <= a[i]), "edges must only darken");
+        assert!(b[3] >= a[3], "edges must preserve model coverage");
+        if a[3] == 255 {
+            assert!(
+                (0..3).all(|i| b[i] <= a[i]),
+                "edges must darken opaque surfaces"
+            );
+        }
     }
     total
 }
@@ -43,6 +48,11 @@ fn crease_angles_fractional_widths_and_colour_seams() {
         ..Default::default()
     };
     let mut renderer = WgpuRenderer::new().unwrap();
+    // Keep the hinge at the same subpixel position as its angle changes.
+    let bounds = Bounds {
+        min: [-1.0, -1.0, 0.0],
+        max: [1.0, 1.0, 1.0],
+    };
     let mut scores = Vec::new();
     for angle in [0.0_f32, 20.0, 30.0, 45.0, 60.0, 75.0] {
         let theta = angle.to_radians();
@@ -69,7 +79,7 @@ fn crease_angles_fractional_widths_and_colour_seams() {
         let scene = compile_scene(&model, UpAxis::Y, &mut Timings::default()).unwrap();
         let camera = prepare_camera(
             &ViewConfig::named(NamedView::Front, CameraKind::Orthographic),
-            &scene.bounds,
+            &bounds,
             base.resolution,
         );
         let hinge = camera.view_projection * glam::Vec4::new(0.0, 0.0, 0.0, 1.0);
@@ -83,12 +93,21 @@ fn crease_angles_fractional_widths_and_colour_seams() {
             edges: true,
             ..base.clone()
         };
-        let after = renderer
+        let batch = renderer
             .render_views(&scene, &[camera.clone()], &render, &lighting)
-            .unwrap()
-            .images
-            .remove(0);
-        let score = crease_darkening(&before, &after, x);
+            .unwrap();
+        let after = &batch.images[0];
+        if angle == 0.0 && batch.timings.get("stroke_mesh").is_some() {
+            assert!(
+                before
+                    .rgba
+                    .chunks_exact(4)
+                    .zip(after.rgba.chunks_exact(4))
+                    .any(|(fill, ink)| fill[3] == 0 && ink[3] > 0),
+                "silhouette strokes must keep their outside half"
+            );
+        }
+        let score = crease_darkening(&before, after, x);
         for point in [
             glam::Vec4::new(-0.5, 0.0, 0.0, 1.0),
             glam::Vec4::new(theta.cos() * 0.5, 0.0, theta.sin() * 0.5, 1.0),
@@ -96,7 +115,7 @@ fn crease_angles_fractional_widths_and_colour_seams() {
             let clip = camera.view_projection * point;
             let interior = ((clip.x / clip.w * 0.5 + 0.5) * 128.0).floor() as i32;
             assert_eq!(
-                crease_darkening(&before, &after, interior),
+                crease_darkening(&before, after, interior),
                 0,
                 "flat face interiors must stay unlined"
             );

@@ -90,6 +90,8 @@ pub struct SourceMaterial {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Geometry {
+    #[serde(default)]
+    pub step_face_ids: Vec<u32>,
     pub vertices: Vec<Vertex>,
     pub source_attributes: Option<Vec<SourceVertexAttributes>>,
     pub indices: Vec<u32>,
@@ -384,6 +386,7 @@ fn compile_stl(
     compile_triangle_mesh(
         path,
         TriangleSoup {
+            step_face_ids: Vec::new(),
             vertices,
             indices,
             colors: vec![default_colour; vertex_count],
@@ -444,11 +447,9 @@ fn compile_step_with_control(
     control.check()?;
 
     match scene {
-        crate::step::StepScene::Flat((positions, indices, colors)) => compile_step_flat(
+        crate::step::StepScene::Flat(mesh) => compile_step_flat(
             path,
-            positions,
-            indices,
-            colors,
+            mesh,
             source_hash,
             up_axis,
             include_source_materials,
@@ -465,26 +466,23 @@ fn compile_step_with_control(
     }
 }
 
-/// The single-part STEP compile tail: one geometry, one instance, unchanged.
-#[allow(clippy::too_many_arguments)]
+fn step_normals(positions: &[[f32; 3]], indices: &[u32], surface: Vec<[f32; 3]>) -> Vec<[f32; 3]> {
+    if surface.len() == positions.len() {
+        return surface;
+    }
+    soup_normals(positions, indices).unwrap_or_else(|| generate_normals(positions, indices))
+}
+
 fn compile_step_flat(
     path: &Path,
-    positions: Vec<[f32; 3]>,
-    indices: Vec<u32>,
-    colors: Vec<[f32; 4]>,
+    mesh: crate::step::StepRenderMesh,
     source_hash: String,
     up_axis: UpAxis,
     include_source_materials: bool,
     timings: &mut Timings,
 ) -> anyhow::Result<CompiledScene> {
-    // Tessellation emits unwelded triangles, so generated normals are flat per
-    // face, which is what a machined B-rep should look like. That also means
-    // every vertex belongs to exactly one triangle, which [`soup_normals`]
-    // exploits; the general path stays for anything that does not hold.
-    let normals = match soup_normals(&positions, &indices) {
-        Some(normals) => normals,
-        None => generate_normals(&positions, &indices),
-    };
+    let (positions, indices, colors) = mesh.soup;
+    let normals = step_normals(&positions, &indices, mesh.normals);
     let vertices = positions
         .into_iter()
         .zip(normals)
@@ -497,6 +495,7 @@ fn compile_step_flat(
             vertices,
             indices,
             colors,
+            step_face_ids: mesh.face_ids,
         },
         source_hash,
         up_axis,
@@ -524,11 +523,8 @@ fn compile_step_assembly(
 
     let mut geometries = Vec::with_capacity(scene.definitions.len());
     for definition in scene.definitions {
-        let (positions, indices, colors) = definition.soup;
-        let normals = match soup_normals(&positions, &indices) {
-            Some(normals) => normals,
-            None => generate_normals(&positions, &indices),
-        };
+        let (positions, indices, colors) = definition.mesh.soup;
+        let normals = step_normals(&positions, &indices, definition.mesh.normals);
         let vertices = positions
             .into_iter()
             .zip(normals)
@@ -548,6 +544,7 @@ fn compile_step_assembly(
         });
         let (bounding_center, bounding_radius) = bounding_sphere(&vertices, &local_bounds);
         geometries.push(Geometry {
+            step_face_ids: definition.mesh.face_ids,
             vertices,
             source_attributes,
             indices,
@@ -618,6 +615,7 @@ fn compile_step_assembly(
 /// `colors` is positionally aligned with `vertices`. A soup that carries no
 /// per-vertex colour uses identity entries, so the default material rules.
 struct TriangleSoup {
+    step_face_ids: Vec<u32>,
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
     colors: Vec<[f32; 4]>,
@@ -653,6 +651,7 @@ fn compile_triangle_mesh(
     // hundreds of megabytes — to fill a field nothing read.
     let (bounding_center, bounding_radius) = bounding_sphere(&mesh.vertices, &local_bounds);
     let geometry = Geometry {
+        step_face_ids: mesh.step_face_ids,
         vertices: mesh.vertices,
         source_attributes,
         indices: mesh.indices,
@@ -970,6 +969,7 @@ fn compile_glb_internal(
             } else {
                 let index = geometries.len();
                 geometries.push(Geometry {
+                    step_face_ids: Vec::new(),
                     vertices,
                     source_attributes,
                     indices,

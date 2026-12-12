@@ -648,6 +648,7 @@ mod tests {
     #[test]
     fn test_generate_html_viewer_embedding() {
         let geom = Geometry {
+            step_face_ids: Vec::new(),
             vertices: vec![
                 Vertex {
                     position: [0.0, 0.0, 0.0],
