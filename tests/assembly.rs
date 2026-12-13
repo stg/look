@@ -209,6 +209,20 @@ fn assembly_scene_counts_are_graph_semantic() {
         5,
         "A, B x2, D x2; C and sub render nothing"
     );
+    let (subassembly, entry) = scene
+        .hierarchy
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.name == "sub")
+        .expect("subassembly must be present");
+    assert!(entry.parent.is_some());
+    assert!(entry.instance.is_none());
+    assert!(
+        scene
+            .hierarchy
+            .iter()
+            .any(|entry| { entry.parent == Some(subassembly) && entry.instance.is_some() })
+    );
 }
 
 /// A repeated definition stays one geometry and produces distinct occurrences

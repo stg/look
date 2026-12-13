@@ -11,7 +11,8 @@ use crate::{
     timing::Timings,
 };
 
-pub use wgpu_renderer::WgpuRenderer;
+pub use wgpu;
+pub use wgpu_renderer::{ViewInstances, WgpuRenderer};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HardwareFingerprint {

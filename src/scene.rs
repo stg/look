@@ -110,10 +110,19 @@ pub struct Instance {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssemblyNode {
+    pub name: String,
+    pub parent: Option<usize>,
+    pub instance: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompiledScene {
     pub source_hash: String,
     pub geometries: Vec<Geometry>,
     pub instances: Vec<Instance>,
+    #[serde(default)]
+    pub assembly: Vec<AssemblyNode>,
     pub materials: Vec<SourceMaterial>,
     pub textures: Vec<SourceTexture>,
     pub bounds: Bounds,
@@ -336,9 +345,56 @@ pub fn compile_scene_for_render_with_default_colour(
     timings: &mut Timings,
     control: &crate::import_control::ImportControl,
 ) -> anyhow::Result<CompiledScene> {
+    compile_scene_with_options(
+        path,
+        up_axis,
+        material_mode,
+        default_colour,
+        timings,
+        control,
+        None,
+    )
+}
+
+/// Import the geometry and report the physical length of a scene unit, where known.
+pub fn compile_scene_for_render_with_units(
+    path: &Path,
+    up_axis: UpAxis,
+    material_mode: MaterialMode,
+    default_colour: [f32; 4],
+    timings: &mut Timings,
+    control: &crate::import_control::ImportControl,
+) -> anyhow::Result<(CompiledScene, Option<f64>)> {
+    let mut metres_per_unit = None;
+    let scene = compile_scene_with_options(
+        path,
+        up_axis,
+        material_mode,
+        default_colour,
+        timings,
+        control,
+        Some(&mut metres_per_unit),
+    )?;
+    Ok((scene, metres_per_unit))
+}
+
+fn compile_scene_with_options(
+    path: &Path,
+    up_axis: UpAxis,
+    material_mode: MaterialMode,
+    default_colour: [f32; 4],
+    timings: &mut Timings,
+    control: &crate::import_control::ImportControl,
+    length_unit: Option<&mut Option<f64>>,
+) -> anyhow::Result<CompiledScene> {
     control.check()?;
     let result = match extension(path).as_str() {
-        "glb" => compile_glb_for_render(path, up_axis, material_mode, timings),
+        "glb" => {
+            if let Some(unit) = length_unit {
+                *unit = Some(1.0);
+            }
+            compile_glb_for_render(path, up_axis, material_mode, timings)
+        }
         "stl" => compile_stl(
             path,
             up_axis,
@@ -353,6 +409,7 @@ pub fn compile_scene_for_render_with_default_colour(
             default_colour,
             timings,
             control,
+            length_unit,
         ),
         other => bail!("unsupported scene extension '{other}'; expected GLB, STL, or STEP"),
     };
@@ -415,6 +472,7 @@ fn compile_step(
         [1.0; 4],
         timings,
         &Default::default(),
+        None,
     )
 }
 
@@ -425,6 +483,7 @@ fn compile_step_with_control(
     default_colour: [f32; 4],
     timings: &mut Timings,
     control: &crate::import_control::ImportControl,
+    length_unit: Option<&mut Option<f64>>,
 ) -> anyhow::Result<CompiledScene> {
     control.check()?;
     let bytes = timings.measure("read", || {
@@ -440,9 +499,14 @@ fn compile_step_with_control(
         path.to_string_lossy().into_owned(),
     ));
     control.check()?;
-    let scene =
-        crate::step::parse_step_scene_with_default_colour(&bytes, timings, control, default_colour)
-            .with_context(|| format!("failed to load STEP scene '{}'", path.display()))?;
+    let scene = crate::step::parse_step_scene_with_default_colour(
+        &bytes,
+        timings,
+        control,
+        default_colour,
+        length_unit,
+    )
+    .with_context(|| format!("failed to load STEP scene '{}'", path.display()))?;
     timings.record("parse", parse_started.elapsed());
     control.check()?;
 
@@ -590,6 +654,7 @@ fn compile_step_assembly(
         source_hash,
         geometries,
         instances,
+        assembly: scene.hierarchy,
         materials: vec![cad_source_material()],
         textures: Vec::new(),
         bounds,
@@ -686,6 +751,7 @@ fn compile_triangle_mesh(
         source_hash,
         geometries: vec![geometry],
         instances: vec![instance],
+        assembly: Vec::new(),
         materials: vec![cad_source_material()],
         textures: Vec::new(),
         bounds,
@@ -1043,6 +1109,7 @@ fn compile_glb_internal(
         source_hash,
         geometries,
         instances,
+        assembly: Vec::new(),
         materials,
         textures,
         bounds: scene_bounds,

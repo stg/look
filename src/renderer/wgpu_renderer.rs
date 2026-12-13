@@ -25,6 +25,8 @@ use crate::{
 
 #[path = "strokes.rs"]
 mod strokes;
+#[path = "window_marks.rs"]
+mod window_marks;
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -83,6 +85,7 @@ struct InstanceRaw {
     normal_2: [f32; 4],
 }
 
+#[derive(Clone)]
 struct Draw {
     geometry: usize,
     indices: Range<u32>,
@@ -125,8 +128,46 @@ struct GpuScene {
     index_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
     draws: Vec<Draw>,
-    materials: Vec<GpuMaterial>,
-    _textures: Vec<GpuTexture>,
+    materials: Arc<Vec<GpuMaterial>>,
+    _textures: Arc<Vec<GpuTexture>>,
+    instance_order: Arc<Vec<usize>>,
+}
+
+impl GpuScene {
+    fn filter_draws(&self, mask: &[bool]) -> Vec<Draw> {
+        let mut draws = Vec::new();
+        for draw in &self.draws {
+            let mut start = draw.instances.start;
+            while start < draw.instances.end {
+                let visible = mask[self.instance_order[start as usize]];
+                let mut end = start + 1;
+                while end < draw.instances.end && mask[self.instance_order[end as usize]] == visible
+                {
+                    end += 1;
+                }
+                if visible {
+                    draws.push(Draw {
+                        instances: start..end,
+                        ..draw.clone()
+                    });
+                }
+                start = end;
+            }
+        }
+        draws
+    }
+
+    fn visible(&self, mask: &[bool]) -> Option<Self> {
+        (!mask.is_empty() && mask.iter().any(|visible| !visible)).then(|| Self {
+            vertex_buffer: self.vertex_buffer.clone(),
+            index_buffer: self.index_buffer.clone(),
+            instance_buffer: self.instance_buffer.clone(),
+            draws: self.filter_draws(mask),
+            materials: self.materials.clone(),
+            _textures: self._textures.clone(),
+            instance_order: self.instance_order.clone(),
+        })
+    }
 }
 
 struct CachedGpuScene {
@@ -165,7 +206,7 @@ struct ViewResources {
     stroke_targets: Option<strokes::StrokeTargets>,
     _depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
-    readback: wgpu::Buffer,
+    readback: Option<wgpu::Buffer>,
     bind_group: wgpu::BindGroup,
     uniform: wgpu::Buffer,
 }
@@ -187,6 +228,7 @@ pub struct WgpuRenderer {
     source_multisample: Option<SourcePipelines>,
     cached_scenes: Vec<CachedGpuScene>,
     view_pool: Vec<ViewResources>,
+    window_marks: Vec<(MaterialMode, u32, window_marks::Marks)>,
     timestamp_queries: bool,
     initialization_timings: Timings,
     device_errors: Arc<Mutex<Vec<String>>>,
@@ -194,19 +236,62 @@ pub struct WgpuRenderer {
 
 impl WgpuRenderer {
     pub fn new() -> anyhow::Result<Self> {
-        let mut timings = Timings::default();
-        let adapter_started = Instant::now();
+        Self::initialize(&Self::instance(), None).map(|(renderer, _)| renderer)
+    }
+
+    fn instance() -> wgpu::Instance {
         let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         #[cfg(target_os = "windows")]
         {
             instance_descriptor.backends = wgpu::Backends::DX12;
         }
-        instance_descriptor = instance_descriptor.with_env();
-        let instance = wgpu::Instance::new(instance_descriptor);
+        wgpu::Instance::new(instance_descriptor.with_env())
+    }
+
+    /// Connect a renderer to a window.
+    ///
+    /// # Safety
+    /// The caller must uphold the platform and lifetime requirements of the surface target.
+    pub unsafe fn for_window(
+        target: wgpu::SurfaceTargetUnsafe,
+        size: [u32; 2],
+    ) -> anyhow::Result<(Self, wgpu::Surface<'static>, wgpu::SurfaceConfiguration)> {
+        let instance = Self::instance();
+        let surface = unsafe { instance.create_surface_unsafe(target) }?;
+        let (renderer, adapter) = Self::initialize(&instance, Some(&surface))?;
+        let mut configuration = surface
+            .get_default_config(&adapter, size[0], size[1])
+            .context("the GPU cannot present to this window")?;
+        if let Some(format) = surface
+            .get_capabilities(&adapter)
+            .formats
+            .into_iter()
+            .find(wgpu::TextureFormat::is_srgb)
+        {
+            configuration.format = format;
+        }
+        surface.configure(&renderer.device, &configuration);
+        Ok((renderer, surface, configuration))
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    fn initialize(
+        instance: &wgpu::Instance,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+    ) -> anyhow::Result<(Self, wgpu::Adapter)> {
+        let mut timings = Timings::default();
+        let adapter_started = Instant::now();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
-            compatible_surface: None,
+            compatible_surface,
             apply_limit_buckets: false,
         }))
         .context("no compatible GPU adapter was found")?;
@@ -294,7 +379,7 @@ impl WgpuRenderer {
             });
         timings.record("gpu_layout", pipeline_started.elapsed());
 
-        Ok(Self {
+        let renderer = Self {
             stroke_pipelines: Vec::new(),
             stroke_mesh: None,
             normal_pipelines: Vec::new(),
@@ -311,10 +396,12 @@ impl WgpuRenderer {
             source_multisample: None,
             cached_scenes: Vec::new(),
             view_pool: Vec::new(),
+            window_marks: Vec::new(),
             timestamp_queries,
             initialization_timings: timings,
             device_errors,
-        })
+        };
+        Ok((renderer, adapter))
     }
 
     pub fn initialization_timings(&self) -> &Timings {
@@ -536,16 +623,18 @@ impl WgpuRenderer {
 
         let mut instances = Vec::<InstanceRaw>::new();
         let mut draws = Vec::<Draw>::new();
-        let mut batches = BTreeMap::<(usize, usize), Vec<&crate::scene::Instance>>::new();
-        for instance in &scene.instances {
+        let mut batches = BTreeMap::<(usize, usize), Vec<(usize, &crate::scene::Instance)>>::new();
+        for (index, instance) in scene.instances.iter().enumerate() {
             batches
                 .entry((instance.geometry, instance.material))
                 .or_default()
-                .push(instance);
+                .push((index, instance));
         }
+        let mut instance_order = Vec::with_capacity(scene.instances.len());
         for ((geometry, material), batch) in batches {
             let instance_start = instances.len() as u32;
-            for instance in batch {
+            for (index, instance) in batch {
+                instance_order.push(index);
                 let normal = instance.normal_transform.to_cols_array_2d();
                 instances.push(InstanceRaw {
                     model: instance.transform.to_cols_array_2d(),
@@ -631,8 +720,9 @@ impl WgpuRenderer {
             index_buffer,
             instance_buffer,
             draws,
-            materials,
-            _textures: textures,
+            materials: Arc::new(materials),
+            _textures: Arc::new(textures),
+            instance_order: Arc::new(instance_order),
         })
     }
 
@@ -1407,6 +1497,67 @@ impl Renderer for WgpuRenderer {
         render: &RenderConfig,
         lighting: &LightingConfig,
     ) -> anyhow::Result<RenderBatch> {
+        self.render_frames(scene, cameras, render, lighting, None, None)
+            .map(|(batch, _)| batch)
+    }
+}
+
+type FrameComposer<'a> = dyn FnMut(
+        &wgpu::Device,
+        &wgpu::Queue,
+        &mut wgpu::CommandEncoder,
+        &wgpu::Texture,
+        Option<&wgpu::TextureView>,
+    ) + 'a;
+
+#[derive(Clone, Copy, Default)]
+pub struct ViewInstances<'a> {
+    pub visible: &'a [bool],
+    pub selected: &'a [bool],
+    pub pick: Option<[u32; 2]>,
+}
+
+impl WgpuRenderer {
+    /// Encode one window frame and append the caller's GPU composition pass.
+    pub fn render_to_window(
+        &mut self,
+        scene: &CompiledScene,
+        camera: &PreparedCamera,
+        render: &RenderConfig,
+        lighting: &LightingConfig,
+        instances: ViewInstances<'_>,
+        compose: &mut FrameComposer<'_>,
+    ) -> anyhow::Result<Option<usize>> {
+        anyhow::ensure!(
+            render.atlas_columns.is_none(),
+            "a window frame cannot use an atlas"
+        );
+        anyhow::ensure!(
+            [instances.visible, instances.selected]
+                .iter()
+                .all(|mask| mask.is_empty() || mask.len() == scene.instances.len()),
+            "invalid viewer instance mask"
+        );
+        self.render_frames(
+            scene,
+            std::slice::from_ref(camera),
+            render,
+            lighting,
+            Some(compose),
+            Some(instances),
+        )
+        .map(|(_, picked)| picked)
+    }
+
+    fn render_frames(
+        &mut self,
+        scene: &CompiledScene,
+        cameras: &[PreparedCamera],
+        render: &RenderConfig,
+        lighting: &LightingConfig,
+        mut compose: Option<&mut FrameComposer<'_>>,
+        instances: Option<ViewInstances<'_>>,
+    ) -> anyhow::Result<(RenderBatch, Option<usize>)> {
         if cameras.is_empty() {
             anyhow::bail!("render batch contains no cameras");
         }
@@ -1547,12 +1698,44 @@ impl Renderer for WgpuRenderer {
                 columns,
                 &mut timings,
             )?;
-            return Ok(RenderBatch {
-                images: vec![image],
-                timings,
-            });
+            return Ok((
+                RenderBatch {
+                    images: vec![image],
+                    timings,
+                },
+                None,
+            ));
         }
 
+        let instances = instances.unwrap_or_default();
+        let filtered = gpu_scene.visible(instances.visible);
+        let gpu_scene = filtered.as_ref().unwrap_or(&gpu_scene);
+        let selected = instances
+            .selected
+            .iter()
+            .enumerate()
+            .any(|(index, marked)| {
+                *marked && instances.visible.get(index).copied().unwrap_or(true)
+            });
+        let pick = instances.pick.filter(|[x, y]| *x < width && *y < height);
+        let mut pick_buffer = None;
+        if (selected || pick.is_some())
+            && !self
+                .window_marks
+                .iter()
+                .any(|(mode, samples, _)| *mode == render.material_mode && *samples == sample_count)
+        {
+            self.window_marks.push((
+                render.material_mode,
+                sample_count,
+                window_marks::Marks::new(
+                    &self.device,
+                    &self.bind_group_layout,
+                    render.material_mode,
+                    sample_count,
+                ),
+            ));
+        }
         let padded_bytes_per_row = align_to(width * 4, COPY_ALIGNMENT);
         let readback_size = u64::from(padded_bytes_per_row) * u64::from(height);
         let background = parse_hex_color(&render.background)?;
@@ -1572,14 +1755,22 @@ impl Renderer for WgpuRenderer {
         let target_started = Instant::now();
         let mut available_resources = mem::take(&mut self.view_pool);
         let mut resources = Vec::with_capacity(cameras.len());
+        let window_model_center = compose.is_some().then(|| {
+            ((Vec3::from_array(scene.bounds.min) + Vec3::from_array(scene.bounds.max)) * 0.5)
+                .to_array()
+        });
 
         for camera in cameras {
-            let globals = globals_raw(camera, lighting, base_color, light_color);
+            let mut globals = globals_raw(camera, lighting, base_color, light_color);
+            if let Some(center) = window_model_center {
+                globals.model_center[..3].copy_from_slice(&center);
+            }
             if let Some(index) = available_resources.iter().position(|resource| {
                 resource.width == width
                     && resource.height == height
                     && resource.sample_count == sample_count
                     && resource.stroke_targets.is_some() == use_strokes
+                    && resource.readback.is_some() == compose.is_none()
             }) {
                 let mut resource = available_resources.swap_remove(index);
                 resource.id.clone_from(&camera.id);
@@ -1606,11 +1797,13 @@ impl Renderer for WgpuRenderer {
                 .map(|texture| texture.create_view(&Default::default()));
             let depth_texture = create_depth_texture(&self.device, width, height, sample_count);
             let depth_view = depth_texture.create_view(&Default::default());
-            let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("look readback"),
-                size: readback_size,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
+            let readback = compose.is_none().then(|| {
+                self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("look readback"),
+                    size: readback_size,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                })
             });
             let uniform = self
                 .device
@@ -1650,7 +1843,7 @@ impl Renderer for WgpuRenderer {
 
         let render_started = Instant::now();
         let timestamp_count = resources.len() as u32 * 2;
-        let timestamp_query_set = self.timestamp_queries.then(|| {
+        let timestamp_query_set = (self.timestamp_queries && compose.is_none()).then(|| {
             self.device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("look render timestamps"),
                 ty: wgpu::QueryType::Timestamp,
@@ -1826,25 +2019,61 @@ impl Renderer for WgpuRenderer {
                         1,
                     )
                 });
-            encoder.copy_texture_to_buffer(
-                occluded
-                    .as_ref()
-                    .unwrap_or(&resource.output_texture)
-                    .as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &resource.readback,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(padded_bytes_per_row),
-                        rows_per_image: Some(height),
+            let output = occluded.as_ref().unwrap_or(&resource.output_texture);
+            if let Some(compose) = compose.as_mut() {
+                let marks = self.window_marks.iter_mut().find(|(mode, samples, _)| {
+                    *mode == render.material_mode && *samples == sample_count
+                });
+                let highlight = if let Some((_, _, marks)) = marks {
+                    if let Some(pixel) = pick {
+                        pick_buffer = Some(marks.pick(
+                            &self.device,
+                            &mut encoder,
+                            gpu_scene,
+                            &cameras[resource_index],
+                            &self.bind_group_layout,
+                            [width, height],
+                            pixel,
+                        ));
+                    }
+                    selected.then(|| {
+                        marks.highlight(
+                            &self.device,
+                            &mut encoder,
+                            gpu_scene,
+                            instances.selected,
+                            [width, height],
+                            &resource.bind_group,
+                        )
+                    })
+                } else {
+                    None
+                };
+                compose(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    output,
+                    highlight.as_ref(),
+                );
+            } else {
+                encoder.copy_texture_to_buffer(
+                    output.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: resource.readback.as_ref().unwrap(),
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded_bytes_per_row),
+                            rows_per_image: Some(height),
+                        },
                     },
-                },
-                wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-            );
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
         }
         if let (Some(query_set), Some(resolve), Some(readback)) = (
             timestamp_query_set.as_ref(),
@@ -1854,19 +2083,39 @@ impl Renderer for WgpuRenderer {
             encoder.resolve_query_set(query_set, 0..timestamp_count, resolve, 0);
             encoder.copy_buffer_to_buffer(resolve, 0, readback, 0, timestamp_size);
         }
-        self.queue.submit([encoder.finish()]);
+        let submission = self.queue.submit([encoder.finish()]);
         timings.record("gpu_encode_submit", render_started.elapsed());
+        if compose.is_some() {
+            self.view_pool = resources;
+            let picked = match pick_buffer {
+                Some(buffer) => window_marks::read_pick(
+                    &self.device,
+                    &buffer,
+                    submission,
+                    &gpu_scene.instance_order,
+                )?,
+                None => None,
+            };
+            self.check_device_errors("window render")?;
+            return Ok((
+                RenderBatch {
+                    images: Vec::new(),
+                    timings,
+                },
+                picked,
+            ));
+        }
 
         let readback_started = Instant::now();
         let mut receivers = Vec::with_capacity(resources.len());
         for resource in &resources {
             let (sender, receiver) = mpsc::sync_channel(1);
-            resource
-                .readback
-                .slice(..)
-                .map_async(wgpu::MapMode::Read, move |result| {
+            resource.readback.as_ref().unwrap().slice(..).map_async(
+                wgpu::MapMode::Read,
+                move |result| {
                     let _ = sender.send(result);
-                });
+                },
+            );
             receivers.push(receiver);
         }
         let timestamp_receiver = timestamp_readback.as_ref().map(|readback| {
@@ -1901,6 +2150,8 @@ impl Renderer for WgpuRenderer {
         for resource in &resources {
             let mapped = resource
                 .readback
+                .as_ref()
+                .unwrap()
                 .slice(..)
                 .get_mapped_range()
                 .context("failed to access mapped GPU readback")?;
@@ -1913,7 +2164,7 @@ impl Renderer for WgpuRenderer {
                     .copy_from_slice(&mapped[source_start..source_end]);
             }
             drop(mapped);
-            resource.readback.unmap();
+            resource.readback.as_ref().unwrap().unmap();
             if background[3] < 1.0 {
                 straight_alpha_png(&mut rgba);
             }
@@ -1943,7 +2194,7 @@ impl Renderer for WgpuRenderer {
         }
         timings.record("gpu_readback", readback_started.elapsed());
         self.check_device_errors("view render")?;
-        Ok(RenderBatch { images, timings })
+        Ok((RenderBatch { images, timings }, None))
     }
 }
 

@@ -688,6 +688,7 @@ mod tests {
             source_hash: "test".to_string(),
             geometries: vec![geom],
             instances: vec![inst],
+            assembly: Vec::new(),
             materials: vec![SourceMaterial {
                 name: Some("test_material".to_string()),
                 base_color_factor: material_color,
