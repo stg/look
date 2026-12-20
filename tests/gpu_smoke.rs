@@ -6,8 +6,8 @@ use look::{
         CameraKind, LightingConfig, MaterialMode, NamedView, RenderConfig, UpAxis, ViewConfig,
     },
     output::write_png,
-    renderer::{Renderer, WgpuRenderer},
-    scene::compile_glb,
+    renderer::{Renderer, ViewInstances, WgpuRenderer, wgpu},
+    scene::{AlphaMode, compile_glb},
     timing::Timings,
 };
 
@@ -154,6 +154,47 @@ fn effects_preserve_transparent_single_views_and_atlases() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "requires a native GPU"]
+fn window_composition_can_sample_screen_space_effects() {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("triangle.glb");
+    fs::write(&model, triangle_glb()).unwrap();
+    let mut scene = compile_glb(&model, UpAxis::Y, &mut Timings::default()).unwrap();
+    // Translucent source materials force the screen-space path on every GPU.
+    scene.materials[0].alpha_mode = AlphaMode::Blend;
+    let render = RenderConfig {
+        resolution: [64, 64],
+        material_mode: MaterialMode::Source,
+        ambient_occlusion: true,
+        edges: true,
+        antialias: true,
+        ..Default::default()
+    };
+    let camera = prepare_camera(
+        &ViewConfig::named(NamedView::Front, CameraKind::Orthographic),
+        &scene.bounds,
+        render.resolution,
+    );
+    let mut renderer = WgpuRenderer::new().unwrap();
+    renderer
+        .render_to_window(
+            &scene,
+            &camera,
+            &render,
+            &LightingConfig::default(),
+            ViewInstances::default(),
+            &mut |_, _, _, output, _| {
+                assert!(
+                    output
+                        .usage()
+                        .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+                );
+            },
+        )
+        .unwrap();
 }
 
 #[test]

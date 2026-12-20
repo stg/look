@@ -2581,7 +2581,7 @@ fn create_pipeline(
     })
 }
 
-fn create_color_texture(
+pub(super) fn create_color_texture(
     device: &wgpu::Device,
     width: u32,
     height: u32,

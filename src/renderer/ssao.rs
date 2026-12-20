@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+use super::wgpu_renderer::create_color_texture;
 use crate::{camera::PreparedCamera, config::RenderConfig};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -141,16 +142,13 @@ impl Ssao {
         columns: u32,
     ) -> wgpu::Texture {
         let size = source.size();
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("StepThumbnail SSAO output"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        let target = create_color_texture(
+            device,
+            size.width,
+            size.height,
+            1,
+            "StepThumbnail SSAO output",
+        );
         let colour = source.create_view(&Default::default());
         let target_view = target.create_view(&Default::default());
         let background = crate::config::parse_hex_color(&render.background).unwrap_or([0.0; 4]);
