@@ -589,10 +589,29 @@ impl Compiler<'_> {
         let linear = Mat3::from_mat4(transform);
         let determinant = linear.determinant();
         ensure!(
-            transform.is_finite() && determinant.is_finite() && determinant != 0.0,
+            transform.is_finite() && determinant.is_finite(),
             "Invalid 3MF instance transform"
         );
-        let normal_transform = linear.inverse().transpose();
+        let normal_transform = if determinant == 0.0 {
+            // Cofactors transform oriented triangle areas even when the
+            // placement flattens the mesh and has no inverse.
+            let Mat3 {
+                x_axis,
+                y_axis,
+                z_axis,
+            } = linear;
+            Mat3::from_cols(
+                y_axis.cross(z_axis),
+                z_axis.cross(x_axis),
+                x_axis.cross(y_axis),
+            )
+        } else {
+            linear.inverse().transpose()
+        };
+        if normal_transform == Mat3::ZERO {
+            // A line or point placement leaves no drawable triangles.
+            return Ok(());
+        }
         ensure!(
             normal_transform.is_finite(),
             "Invalid 3MF instance normal transform"
@@ -1098,5 +1117,39 @@ mod tests {
             &ImportControl::default(),
         );
         assert!(matches!(result, Err(error) if error.to_string().contains("Cyclic 3MF component")));
+    }
+
+    #[test]
+    fn flattened_placements_do_not_discard_the_build() {
+        let (_directory, path) = package(&[(
+            "3D/main.model",
+            r#"
+            <model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+              <resources><object id="1" type="surface"><mesh><vertices>
+                <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/>
+                <vertex x="0" y="1" z="0"/>
+              </vertices><triangles><triangle v1="0" v2="1" v3="2"/>
+              </triangles></mesh></object></resources>
+              <build>
+                <item objectid="1" transform="1 0 0 0 1 0 0 0 0 0 0 0"/>
+                <item objectid="1" transform="1 0 0 0 0 0 0 0 0 0 0 0"/>
+                <item objectid="1" transform="1 0 0 0 1 0 0 0 1 3 0 0"/>
+              </build>
+            </model>"#,
+        )]);
+        let (scene, _) = compile(
+            &path,
+            false,
+            [1.0; 4],
+            &mut Timings::default(),
+            &ImportControl::default(),
+        )
+        .unwrap();
+        assert_eq!(scene.instances.len(), 2);
+        assert_eq!(scene.geometries.len(), 1);
+        assert_eq!(scene.bounds.max[0], 4.0);
+        assert!(
+            ((scene.instances[0].normal_transform * Vec3::Z).normalize() - Vec3::Y).length() < 1e-6
+        );
     }
 }
