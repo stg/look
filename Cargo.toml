@@ -27,7 +27,7 @@ members = [
 name = "look"
 version = "0.1.0"
 edition = "2024"
-description = "An ultrafast, agent-oriented renderer for GLB, STL, and STEP scenes"
+description = "An ultrafast, agent-oriented renderer for GLB, STL, STEP, and 3MF scenes"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
@@ -40,12 +40,14 @@ gltf = { version = "1.4", default-features = false, features = ["utils", "names"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 png = "0.18"
 pollster = "0.4"
+quick-xml = "0.39"
 rayon = "1.11"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_yaml = "0.9"
 thiserror = "2.0"
 wgpu = "30.0"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 ruststep = { git = "https://github.com/stefangolas/ruststep", rev = "67f1f7c" }
 truck-assembly = { path = "vendor/truck/truck-assembly" }

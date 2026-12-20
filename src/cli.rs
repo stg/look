@@ -63,7 +63,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Render one or more views of a GLB or STL.
+    /// Render one or more views of a GLB, STL, STEP, or 3MF file.
     Render(Box<RenderArgs>),
     /// Export an interactive HTML 3D viewer with drag & scroll zoom controls.
     Ui(UiArgs),
@@ -769,13 +769,13 @@ fn require_supported_scene(path: &Path) -> anyhow::Result<()> {
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or_default();
-    const SUPPORTED: [&str; 4] = ["glb", "stl", "step", "stp"];
+    const SUPPORTED: [&str; 5] = ["glb", "stl", "step", "stp", "3mf"];
     if !SUPPORTED
         .iter()
         .any(|candidate| extension.eq_ignore_ascii_case(candidate))
     {
         anyhow::bail!(
-            "unsupported scene '{}'; expected a GLB, STL, or STEP file",
+            "unsupported scene '{}'; expected a GLB, STL, STEP, or 3MF file",
             path.display()
         );
     }

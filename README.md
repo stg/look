@@ -8,7 +8,7 @@ MIT OR Apache-2.0 licensing. The original project is
 
 `look` is a native Rust **3D renderer** and **constructive CAD kernel** (`truck123d` / `truck-shapeops`) in one workspace:
 
-- **Native renderer (`look`)** — renders **GLB/glTF, STL, and STEP** models directly to PNGs, multi-view GPU atlases, or a self-contained offline HTML viewer via `wgpu` (DX12 / Vulkan / Metal). No browser, Electron shell, VTK layer, or external STEP converter.
+- **Native renderer (`look`)** — renders **GLB/glTF, STL, STEP, and 3MF** models directly to PNGs, multi-view GPU atlases, or a self-contained offline HTML viewer via `wgpu` (DX12 / Vulkan / Metal). No browser, Electron shell, VTK layer, or external STEP converter.
 - **Constructive CAD kernel (`truck123d` + `truck-shapeops`)** — flat N-ary CSG Booleans, lazy procedural `SurfaceDag` / `ImplicitArc` geometry, variable-radius rolling-ball fillets, guided RMF lofts, analytic & self-intersecting shelling, and declarative morphology (`morph_open` / `morph_close`), driven either from Rust or from Python via `build123d` syntax (`corpus/ttc/door.py`).
 
 <p align="center">
@@ -68,7 +68,7 @@ See [docs/INSTALLATION.md](docs/INSTALLATION.md) for version pinning and release
 
 ## Usage at a glance
 
-### 1. Render a PNG or multi-view GPU atlas (GLB, STL, STEP)
+### 1. Render a PNG or multi-view GPU atlas (GLB, STL, STEP, 3MF)
 
 The `render` subcommand is implied when the first argument is a model path. STEP files are tessellated natively inside the binary:
 
@@ -76,7 +76,7 @@ The `render` subcommand is implied when the first argument is a model path. STEP
 # Quick smoke test using the included fixture
 look tests/fixtures/triangle.stl --output triangle.png --json
 
-# Single isometric view (GLB, STL, or STEP)
+# Single isometric view (GLB, STL, STEP, or 3MF)
 look model.glb --view iso --resolution 1024x1024 --output render.png --json
 look part.step --view iso --output part.png --json
 

@@ -10,6 +10,8 @@ use crate::{
     timing::Timings,
 };
 
+mod three_mf;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable, Serialize, Deserialize)]
 pub struct Vertex {
@@ -296,7 +298,8 @@ pub fn compile_scene(
         "glb" => compile_glb(path, up_axis, timings),
         "stl" => compile_stl(path, up_axis, true, [1.0; 4], timings),
         "step" | "stp" => compile_step(path, up_axis, true, timings),
-        other => bail!("unsupported scene extension '{other}'; expected GLB, STL, or STEP"),
+        "3mf" => compile_scene_for_render(path, up_axis, MaterialMode::Source, timings),
+        other => bail!("unsupported scene extension '{other}'; expected GLB, STL, STEP, or 3MF"),
     }
 }
 
@@ -411,7 +414,20 @@ fn compile_scene_with_options(
             control,
             length_unit,
         ),
-        other => bail!("unsupported scene extension '{other}'; expected GLB, STL, or STEP"),
+        "3mf" => {
+            let (scene, unit) = three_mf::compile(
+                path,
+                material_mode == MaterialMode::Source,
+                default_colour,
+                timings,
+                control,
+            )?;
+            if let Some(output) = length_unit {
+                *output = Some(unit);
+            }
+            Ok(scene)
+        }
+        other => bail!("unsupported scene extension '{other}'; expected GLB, STL, STEP, or 3MF"),
     };
     control.check()?;
     result
